@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install & Build Frontend
+        run: |
+          npm ci
+          npm run build:web
+
+      - name: Go Vet & Unit Tests
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go test -count=1 -v ./internal/...
+
+      - name: Verify Cross-Platform Builds (macOS / Windows / Linux)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p bin
+          GOOS=darwin  GOARCH=arm64 go build -tags embed_frontend -ldflags="-s -w" -o bin/notype-darwin-arm64 .
+          GOOS=windows GOARCH=amd64 go build -tags embed_frontend -ldflags="-s -w" -o bin/notype-windows-amd64.exe .
+          GOOS=linux   GOARCH=amd64 go build -tags embed_frontend -ldflags="-s -w" -o bin/notype-linux-amd64 .
+          ls -lh bin/

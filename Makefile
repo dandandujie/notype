@@ -17,17 +17,17 @@ vet:
 build-web:
 	npm run build:web
 
-build-darwin: driver
+build-darwin: driver build-web
 	@mkdir -p bin
-	GOOS=darwin GOARCH=arm64 $(GO) build -mod=readonly -o bin/notype-darwin-arm64 .
+	GOOS=darwin GOARCH=arm64 $(GO) build -mod=readonly -tags embed_frontend -ldflags="-s -w" -o bin/notype-darwin-arm64 .
 
-build-windows:
+build-windows: build-web
 	@mkdir -p bin
-	GOOS=windows GOARCH=amd64 $(GO) build -mod=readonly -o bin/notype-windows-amd64.exe .
+	GOOS=windows GOARCH=amd64 $(GO) build -mod=readonly -tags embed_frontend -ldflags="-s -w" -o bin/notype-windows-amd64.exe .
 
-build-linux:
+build-linux: build-web
 	@mkdir -p bin
-	GOOS=linux GOARCH=amd64 $(GO) build -mod=readonly -o bin/notype-linux-amd64 .
+	GOOS=linux GOARCH=amd64 $(GO) build -mod=readonly -tags embed_frontend -ldflags="-s -w" -o bin/notype-linux-amd64 .
 
 build-all: build-darwin build-windows build-linux
 

@@ -1,0 +1,190 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.0.0)"
+        required: true
+        default: "v2.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Build Frontend
+        run: |
+          npm ci
+          npm run build:web
+
+      - name: Build Swift Native Driver (ScreenCaptureKit + Vision + AX + CGEvent)
+        run: |
+          mkdir -p dist-release/NoType.app/Contents/MacOS dist-release/NoType.app/Contents/Resources
+          swiftc -O native/macdriver/main.swift -o dist-release/NoType.app/Contents/MacOS/notype-macdriver \
+            -framework AppKit -framework ApplicationServices -framework CoreGraphics \
+            -framework AVFoundation -framework ScreenCaptureKit -framework Vision
+
+      - name: Build Go App (macOS ARM64, CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: darwin
+          GOARCH: arm64
+        run: |
+          go build -tags embed_frontend -ldflags="-s -w" -o dist-release/NoType.app/Contents/MacOS/notype .
+
+      - name: Package macOS .app Bundle
+        run: |
+          cat > dist-release/NoType.app/Contents/Info.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>NoType</string>
+            <key>CFBundleDisplayName</key><string>NoType</string>
+            <key>CFBundleIdentifier</key><string>dev.notype.skydive</string>
+            <key>CFBundleVersion</key><string>2.0.0</string>
+            <key>CFBundleShortVersionString</key><string>2.0.0</string>
+            <key>CFBundleExecutable</key><string>notype</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSMinimumSystemVersion</key><string>14.0</string>
+            <key>NSMicrophoneUsageDescription</key><string>NoType uses the microphone for local voice screen-control commands.</string>
+          </dict>
+          </plist>
+          EOF
+          cd dist-release
+          zip -r ../notype-macos-arm64.zip NoType.app
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notype-macos-arm64
+          path: notype-macos-arm64.zip
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Build Frontend
+        run: |
+          npm ci
+          npm run build:web
+
+      - name: Build Go App (Windows AMD64, CGO_ENABLED=0)
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          go build -tags embed_frontend -ldflags="-s -w -H=windowsgui" -o dist-release/NoType.exe .
+          go build -tags embed_frontend -ldflags="-s -w" -o dist-release/notype-cli.exe .
+          Compress-Archive -Path dist-release/* -DestinationPath notype-windows-amd64.zip -Force
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notype-windows-amd64
+          path: notype-windows-amd64.zip
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Build Frontend
+        run: |
+          npm ci
+          npm run build:web
+
+      - name: Build Go App (Linux AMD64, CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          mkdir -p dist-release
+          go build -tags embed_frontend -ldflags="-s -w" -o dist-release/notype .
+          tar -czf notype-linux-amd64.tar.gz -C dist-release notype
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notype-linux-amd64
+          path: notype-linux-amd64.tar.gz
+
+  publish-release:
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          name: NoType ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          generate_release_notes: true
+          files: |
+            release-assets/notype-macos-arm64.zip
+            release-assets/notype-windows-amd64.zip
+            release-assets/notype-linux-amd64.tar.gz
+            release-assets/SHA256SUMS.txt
