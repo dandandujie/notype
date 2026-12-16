@@ -209,7 +209,8 @@ func (s *Service) TestJEV() JEVPingResult {
 		},
 	}, "")
 	if err != nil {
-		return JEVPingResult{OK: false, LatencyMs: latency, Message: err.Error()}
+		clean := safety.Redact(err.Error(), sec.OpenRouterAPIKey, sec.TypeSafeAPIKey, sec.PlannerAPIKey)
+		return JEVPingResult{OK: false, LatencyMs: latency, Message: clean}
 	}
 	return JEVPingResult{
 		OK:          true,

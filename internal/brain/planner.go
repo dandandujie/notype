@@ -225,6 +225,7 @@ func (p *PlannerClient) StreamPlan(
 
 	var usage PlannerUsage
 	var lineBuf strings.Builder
+	guard := NewStreamGuard()
 	emittedFirst := false
 
 	emitLine := func(line string) {
@@ -277,7 +278,7 @@ func (p *PlannerClient) StreamPlan(
 		if len(chunk.Choices) == 0 {
 			continue
 		}
-		delta := chunk.Choices[0].Delta.Content
+		delta := guard.FeedPlain(chunk.Choices[0].Delta.Content)
 		if delta == "" {
 			continue
 		}

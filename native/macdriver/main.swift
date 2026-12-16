@@ -296,7 +296,9 @@ func handleAXAction(elementID: String, action: String, value: String) throws {
     }
 }
 
-// MARK: - Drive Mode CGEvent Injection
+// MARK: - Drive Mode CGEvent Injection (tagged with OUR_TAG like freefall/act/quartz.py)
+
+let ourEventTag: Int64 = 0x4E545950 // "NTYP" — lets listen-only monitors ignore our synthetic events
 
 func handleClick(x: Double, y: Double, button: String, clicks: Int) {
     let pt = CGPoint(x: x, y: y)
@@ -308,6 +310,8 @@ func handleClick(x: Double, y: Double, button: String, clicks: Int) {
     for i in 1...max(1, clicks) {
         if let down = CGEvent(mouseEventSource: nil, mouseType: downType, mouseCursorPosition: pt, mouseButton: mouseBtn),
            let up = CGEvent(mouseEventSource: nil, mouseType: upType, mouseCursorPosition: pt, mouseButton: mouseBtn) {
+            down.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
+            up.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
             down.setIntegerValueField(.mouseEventClickState, value: Int64(i))
             up.setIntegerValueField(.mouseEventClickState, value: Int64(i))
             down.post(tap: .cghidEventTap)
@@ -318,6 +322,7 @@ func handleClick(x: Double, y: Double, button: String, clicks: Int) {
 
 func handleScroll(dx: Int, dy: Int) {
     if let ev = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0) {
+        ev.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
         ev.post(tap: .cghidEventTap)
     }
 }
@@ -326,6 +331,8 @@ func handleTypeText(_ text: String) {
     let utf16 = Array(text.utf16)
     if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
        let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
+        down.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
         down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
         up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
         down.post(tap: .cghidEventTap)
@@ -361,6 +368,8 @@ func handlePressKey(_ combo: String) throws {
     }
     if let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
        let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) {
+        down.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
         down.flags = flags
         up.flags = flags
         down.post(tap: .cghidEventTap)
