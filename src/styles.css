@@ -1,0 +1,789 @@
+:root {
+  color-scheme: dark;
+  /* Palette harmonized from Freefall (surface / canopy / hold / cutaway / landed) & TipTour (dark companion DS) */
+  --surface: #0d1016;
+  --surface-elevated: #141821;
+  --surface-sunken: #090b10;
+  --surface-hover: #1b212e;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --ink: #eef2f8;
+  --ink-2: #9ba5b8;
+  --ink-3: #647084;
+  --canopy: #38bdf8;    /* Active / Listening / OCR cyan */
+  --landed: #34d399;    /* Ready / AX neon-green */
+  --hold: #fbbf24;      /* Thinking / Guide / Offer amber */
+  --cutaway: #f43f5e;   /* Stop / Risk / Error red */
+  --indigo: #818cf8;    /* Dry-run / Tier badge */
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--surface);
+  color: var(--ink);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+html.overlay-mode,
+body.overlay-mode,
+body.overlay-mode #root {
+  background: transparent !important;
+  pointer-events: none;
+}
+
+/* ===== Main Floating Companion Panel (Freefall Popover + TipTour CompanionPanel) ===== */
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--surface);
+}
+
+.hairline {
+  height: 1px;
+  background: var(--hairline);
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px 10px;
+  --app-region: drag;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand-mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(52, 211, 153, 0.2));
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  display: grid;
+  place-items: center;
+  color: var(--canopy);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.brand-name {
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-2);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--hairline);
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--landed);
+}
+
+.status-dot.listening {
+  background: var(--canopy);
+  box-shadow: 0 0 8px var(--canopy);
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+.status-dot.thinking {
+  background: var(--hold);
+  box-shadow: 0 0 8px var(--hold);
+  animation: pulse-dot 0.9s ease-in-out infinite;
+}
+
+.status-dot.warn {
+  background: var(--cutaway);
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+.titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  --app-region: no-drag;
+}
+
+.front-app {
+  font-size: 11px;
+  color: var(--ink-3);
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-btn {
+  background: var(--surface-elevated);
+  color: var(--ink-2);
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+/* Freefall Transparency / Sending Strip */
+.sending-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--surface-sunken);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.sending-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sending-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--canopy);
+  flex-shrink: 0;
+}
+
+.os-pill {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--canopy);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+/* TipTour / Freefall Inline Onboarding & Model Offer Card */
+.offer-card {
+  margin: 10px 14px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-sunken);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.offer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hold);
+}
+
+.offer-desc {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.offer-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Ask + Voice Bloom Composer */
+.composer-wrap {
+  padding: 12px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.command-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 4px 5px 4px 6px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.command-box:focus-within {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.12);
+}
+
+.voice-orb-btn {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--hairline);
+  background: var(--surface-sunken);
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  font-size: 13px;
+  transition: all 0.16s ease;
+}
+
+.voice-orb-btn:hover {
+  border-color: var(--canopy);
+  color: var(--canopy);
+}
+
+.voice-orb-btn.listening {
+  background: radial-gradient(circle at 35% 35%, #7dd3fc, #0284c7);
+  color: #fff;
+  border-color: #7dd3fc;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.65);
+  animation: bloom-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes bloom-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+
+.command-input {
+  flex: 1;
+  background: transparent;
+  color: var(--ink);
+  border: none;
+  padding: 7px 6px;
+  font-size: 13px;
+  outline: none;
+  min-width: 0;
+}
+
+.command-input::placeholder {
+  color: var(--ink-3);
+}
+
+.btn-run,
+.btn-primary {
+  background: var(--canopy);
+  color: #06131c;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 13px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.btn-run:hover,
+.btn-primary:hover {
+  opacity: 0.92;
+}
+
+.btn-secondary {
+  background: var(--surface-elevated);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-stop {
+  background: var(--cutaway);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* TipTour Voice Bloom Live Ribbon */
+.voice-ribbon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+
+.voice-meter {
+  width: 44px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.voice-meter-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--landed), var(--canopy));
+  transition: width 0.08s linear;
+}
+
+/* Freefall 4-Mode Segmented Control */
+.mode-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  background: var(--surface-sunken);
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+}
+
+.mode-chip {
+  background: transparent;
+  color: var(--ink-3);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 5px 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mode-chip:hover {
+  color: var(--ink-2);
+}
+
+.mode-chip.selected {
+  background: var(--surface-elevated);
+  color: var(--ink);
+  border-color: var(--border-strong);
+  font-weight: 600;
+}
+
+.mode-hint {
+  font-size: 11px;
+  color: var(--ink-3);
+  display: flex;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+/* Safety Gate Confirmation Card */
+.confirm-card {
+  margin: 0 14px 10px;
+  background: rgba(244, 63, 94, 0.1);
+  border: 1px solid rgba(244, 63, 94, 0.42);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.confirm-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #fda4af;
+}
+
+.confirm-reason {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.confirm-cmd {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: rgba(0, 0, 0, 0.38);
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: #fde68a;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* Main Feed (Now + Recent) */
+.feed {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.section-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+  margin-bottom: 7px;
+  display: flex;
+  justify-content: space-between;
+}
+
+.step-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--hairline);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+
+.tier-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--canopy);
+  flex-shrink: 0;
+}
+
+.step-detail {
+  flex: 1;
+  color: var(--ink);
+}
+
+.step-ms {
+  color: var(--ink-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.run-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  padding: 9px 11px;
+  margin-bottom: 6px;
+  transition: border-color 0.14s ease;
+}
+
+.run-card:hover {
+  border-color: var(--border-strong);
+}
+
+.run-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.run-prompt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-tier {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(129, 140, 248, 0.18);
+  color: #c7d2fe;
+  flex-shrink: 0;
+}
+
+.run-summary {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+.run-metrics {
+  display: flex;
+  gap: 10px;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.run-metrics .cost {
+  color: var(--landed);
+}
+
+.empty-hint {
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.55;
+  padding: 12px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+
+.empty-hint code {
+  background: var(--surface-sunken);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--canopy);
+}
+
+/* Compact Footer (Freefall Popover Footer) */
+.panel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: var(--surface-sunken);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--hairline);
+  color: var(--ink-2);
+}
+
+/* Settings Pane */
+.settings-pane {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field label {
+  font-size: 11px;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.field input,
+.field select {
+  background: var(--surface-elevated);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  outline: none;
+}
+
+.field input:focus,
+.field select:focus {
+  border-color: var(--canopy);
+}
+
+.settings-footer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.ping-result {
+  font-size: 11.5px;
+  color: var(--canopy);
+  padding: 4px 2px;
+}
+
+/* ===== Full-Screen Transparent Skydive Overlay (TipTour DetectionOverlay + Freefall Draw) ===== */
+.overlay-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.overlay-box {
+  position: fixed;
+  border-radius: 10px;
+  border: 2px solid var(--landed);
+  box-shadow: 0 0 22px rgba(52, 211, 153, 0.35), inset 0 0 12px rgba(52, 211, 153, 0.12);
+  background: rgba(52, 211, 153, 0.07);
+  transition: all 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: overlay-pulse 2s ease-in-out infinite;
+}
+
+.overlay-box.kind-guide {
+  border-color: var(--canopy);
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.42), inset 0 0 12px rgba(56, 189, 248, 0.12);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.overlay-box.kind-dry-run {
+  border-style: dashed;
+  border-color: var(--indigo);
+  box-shadow: 0 0 20px rgba(129, 140, 248, 0.38);
+  background: rgba(129, 140, 248, 0.08);
+}
+
+.overlay-box.kind-risk {
+  border-color: var(--cutaway);
+  box-shadow: 0 0 26px rgba(244, 63, 94, 0.5);
+  background: rgba(244, 63, 94, 0.12);
+}
+
+@keyframes overlay-pulse {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.72; }
+}
+
+.overlay-tag {
+  position: absolute;
+  top: -28px;
+  left: 0;
+  background: rgba(13, 16, 22, 0.94);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.overlay-conf {
+  font-size: 10px;
+  color: var(--landed);
+  font-variant-numeric: tabular-nums;
+}
+
+.overlay-beacon {
+  position: fixed;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  border-radius: 50%;
+  border: 2px solid var(--canopy);
+  background: rgba(56, 189, 248, 0.22);
+  box-shadow: 0 0 20px rgba(56, 189, 248, 0.85);
+}
+
+.overlay-beacon::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* Top-Center Frosted Live HUD Pill (TipTour VoicePanel + Freefall HUD) */
+.overlay-pill {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(13, 16, 22, 0.88);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--landed);
+  box-shadow: 0 0 10px var(--landed);
+}
+
+.pill-tier {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--canopy);
+  font-weight: 600;
+}
+
+.pill-esc {
+  font-size: 10.5px;
+  color: var(--ink-3);
+  border-left: 1px solid var(--hairline);
+  padding-left: 8px;
+}
