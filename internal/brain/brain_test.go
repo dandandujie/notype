@@ -141,6 +141,76 @@ func TestJEVOpenRouterAndTypeSafeWireFormats(t *testing.T) {
 	}
 }
 
+func TestGeminiDecision2DirectAndOpenRouter(t *testing.T) {
+	mock := native.NewMockDriver()
+
+	// 1. Direct Google AI Studio (/v1beta/decisions) uses x-goog-api-key, `input` content blocks,
+	// omits `box` / `box_click`, and normalizes `usage.total_input_tokens`.
+	cfgGem := config.DefaultConfig()
+	cfgGem.JEVProvider = config.JEVProviderGemini
+	cfgGem.JEVBaseURL = ""
+	cfgGem.JEVModel = ""
+	clientGem := NewJEVClient(cfgGem, config.Secrets{GeminiAPIKey: "AIza-test-key"})
+	if clientGem.SupportsBox() {
+		t.Fatalf("expected SupportsBox() == false for Gemini Decision 2")
+	}
+	clientGem.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("x-goog-api-key") != "AIza-test-key" {
+				t.Errorf("expected x-goog-api-key header, got %q", r.Header.Get("x-goog-api-key"))
+			}
+			if r.Header.Get("Authorization") != "" {
+				t.Errorf("direct Gemini API should not send Authorization header")
+			}
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if payload["model"] != "gemini-decision-2" {
+				t.Errorf("expected model=gemini-decision-2, got %v", payload["model"])
+			}
+			inputs, ok := payload["input"].([]any)
+			if !ok || len(inputs) != 2 {
+				t.Fatalf("expected input array with [text, image], got %#v", payload["input"])
+			}
+			questions, _ := payload["questions"].(map[string]any)
+			if _, hasBox := questions["target_box"]; hasBox {
+				t.Errorf("Gemini Decision 2 must omit target_box question")
+			}
+			if _, hasVis := questions["target_visible"]; !hasVis {
+				t.Errorf("expected target_visible noul question when image is attached")
+			}
+			respJSON := `{
+				"answers": {
+					"is_for_me": {"type": "noul", "noul": 0.996, "confidence": 0.996},
+					"route": {"type": "choice", "choice": "ax_action", "probabilities": {"ax_action": 0.95, "guide_only": 0.03, "multi_step_planner": 0.02}, "confidence": 0.95},
+					"action": {"type": "choice", "choice": "click", "confidence": 0.99},
+					"target_control": {"type": "choice", "choice": "item1", "confidence": 0.94},
+					"target_visible": {"type": "noul", "noul": 0.98, "confidence": 0.98},
+					"is_risky": {"type": "noul", "noul": 0.004, "confidence": 0.996}
+				},
+				"usage": {"total_input_tokens": 312, "total_output_tokens": 0, "total_tokens": 312}
+			}`
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(respJSON))}, nil
+		}),
+	}
+
+	dec, err := clientGem.DecideAndLocate(context.Background(), "点击导出", mock.App, mock.Elements, mock.Frame, config.ModeBackground, true)
+	if err != nil {
+		t.Fatalf("Gemini direct DecideAndLocate failed: %v", err)
+	}
+	if dec.Route != "ax_action" || dec.TargetID == "" || dec.InputTokens != 312 {
+		t.Fatalf("unexpected Gemini Decision 2 result: %+v", dec)
+	}
+
+	// 2. OpenRouter `google/gemini-decision-2` also disables `box` automatically.
+	cfgOR := config.DefaultConfig()
+	cfgOR.JEVProvider = config.JEVProviderOpenRouter
+	cfgOR.JEVModel = "google/gemini-decision-2"
+	clientOR := NewJEVClient(cfgOR, config.Secrets{OpenRouterAPIKey: "or-test-key"})
+	if clientOR.SupportsBox() {
+		t.Fatalf("expected SupportsBox() == false for OpenRouter google/gemini-decision-2")
+	}
+}
+
 func TestPlannerStreamPlan(t *testing.T) {
 	cfg := config.DefaultConfig()
 	planner := NewPlannerClient(cfg, config.Secrets{OpenRouterAPIKey: "test-key"})

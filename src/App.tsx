@@ -71,6 +71,7 @@ export const App: React.FC = () => {
   const [cfgDraft, setCfgDraft] = useState<Config | null>(null);
   const [orKey, setOrKey] = useState("");
   const [tsKey, setTsKey] = useState("");
+  const [geminiKey, setGeminiKey] = useState("");
   const [planKey, setPlanKey] = useState("");
 
   // Cross-platform WebAudio recording + TipTour-style pause detector refs
@@ -229,14 +230,16 @@ export const App: React.FC = () => {
   const handleSaveSettings = async () => {
     if (!cfgDraft) return;
     await service.SaveConfig(cfgDraft);
-    if (orKey || tsKey || planKey) {
+    if (orKey || tsKey || geminiKey || planKey) {
       await service.SaveSecrets({
         openrouterApiKey: orKey,
         typesafeApiKey: tsKey,
+        geminiApiKey: geminiKey,
         plannerApiKey: planKey,
       });
       setOrKey("");
       setTsKey("");
+      setGeminiKey("");
       setPlanKey("");
     }
     await refresh();
@@ -351,28 +354,75 @@ export const App: React.FC = () => {
       {showSettings && cfgDraft ? (
         <div className="settings-pane">
           <div className="field">
-            <label>JEV 决策通道（System One · ~50ms）</label>
+            <label>Tier 1 决策引擎（System One · Gemini Decision 2 / JEV 1.14）</label>
             <select
-              value={cfgDraft.jevProvider}
-              onChange={(e) =>
-                setCfgDraft({
-                  ...cfgDraft,
-                  jevProvider: e.target.value,
-                  jevBaseUrl:
-                    e.target.value === "openrouter"
-                      ? "https://openrouter.ai/api/v1/decisions"
-                      : cfgDraft.jevBaseUrl,
-                  jevModel:
-                    e.target.value === "openrouter"
-                      ? "typesafe/jev-1.14"
-                      : "jev-latest",
-                })
+              value={
+                cfgDraft.jevProvider === "gemini"
+                  ? "gemini"
+                  : cfgDraft.jevProvider === "openrouter" && cfgDraft.jevModel.includes("gemini-decision")
+                    ? "openrouter-gemini"
+                    : cfgDraft.jevProvider
               }
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === "gemini") {
+                  setCfgDraft({
+                    ...cfgDraft,
+                    jevProvider: "gemini",
+                    jevBaseUrl: "https://generativelanguage.googleapis.com/v1beta/decisions",
+                    jevModel: "gemini-decision-2",
+                  });
+                } else if (v === "openrouter-gemini") {
+                  setCfgDraft({
+                    ...cfgDraft,
+                    jevProvider: "openrouter",
+                    jevBaseUrl: "https://openrouter.ai/api/v1/decisions",
+                    jevModel: "google/gemini-decision-2",
+                  });
+                } else if (v === "openrouter") {
+                  setCfgDraft({
+                    ...cfgDraft,
+                    jevProvider: "openrouter",
+                    jevBaseUrl: "https://openrouter.ai/api/v1/decisions",
+                    jevModel: "typesafe/jev-1.14",
+                  });
+                } else if (v === "typesafe") {
+                  setCfgDraft({
+                    ...cfgDraft,
+                    jevProvider: "typesafe",
+                    jevBaseUrl: "https://openrouter.ai/api/v1/systemone",
+                    jevModel: "jev-latest",
+                  });
+                } else {
+                  setCfgDraft({ ...cfgDraft, jevProvider: "disabled" });
+                }
+              }}
             >
-              <option value="openrouter">OpenRouter Decisions API (typesafe/jev-1.14)</option>
-              <option value="typesafe">TypeSafe System One (jev-latest)</option>
-              <option value="disabled">关闭 JEV（仅本地语法 + Planner）</option>
+              <option value="gemini">Google AI Studio · Gemini Decision 2（有免费额度 · 高精度）</option>
+              <option value="openrouter-gemini">OpenRouter · google/gemini-decision-2（高精度决策）</option>
+              <option value="openrouter">OpenRouter · typesafe/jev-1.14（50ms + Visual Box）</option>
+              <option value="typesafe">TypeSafe 直连 · jev-latest（50ms + Visual Box）</option>
+              <option value="disabled">关闭 Tier 1 决策（仅本地语法 + Planner）</option>
             </select>
+          </div>
+
+          <div className="field">
+            <label>Decision 模型 ID（可填 gemini-decision-2 / google/gemini-decision-2 / typesafe/jev-1.14）</label>
+            <input
+              value={cfgDraft.jevModel}
+              onChange={(e) => setCfgDraft({ ...cfgDraft, jevModel: e.target.value })}
+              placeholder="gemini-decision-2"
+            />
+          </div>
+
+          <div className="field">
+            <label>Google AI Studio Gemini API Key（直连 Gemini Decision 2，支持免费额度）</label>
+            <input
+              type="password"
+              placeholder={state?.hasJevKey ? "已安全保存（留空不修改）" : "AIza..."}
+              value={geminiKey}
+              onChange={(e) => setGeminiKey(e.target.value)}
+            />
           </div>
 
           <div className="field">

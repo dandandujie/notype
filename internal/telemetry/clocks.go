@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -41,6 +42,17 @@ type RunRecord struct {
 // EstimateJEVCostUSD computes TypeSafe JEV cost ($0.042 / 1M input, $0 output).
 func EstimateJEVCostUSD(inputTokens int) float64 {
 	return float64(inputTokens) * 0.042 / 1_000_000.0
+}
+
+// EstimateDecisionCostUSD computes Tier 1 Decision API cost:
+//   - Gemini Decision 2: $0.10 / 1M input, $0 output (paid tier; AI Studio also offers a free tier)
+//   - TypeSafe JEV 1.14: $0.042 / 1M input, $0 output
+func EstimateDecisionCostUSD(model string, inputTokens int) float64 {
+	m := strings.ToLower(model)
+	if strings.Contains(m, "gemini-decision") {
+		return float64(inputTokens) * 0.10 / 1_000_000.0
+	}
+	return EstimateJEVCostUSD(inputTokens)
 }
 
 // EstimateLightweightPlannerCostUSD approximates fast flash-tier planner cost

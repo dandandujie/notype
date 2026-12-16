@@ -137,6 +137,7 @@ export const service = {
   SaveSecrets: (payload: {
     typesafeApiKey: string;
     openrouterApiKey: string;
+    geminiApiKey: string;
     plannerApiKey: string;
   }) => call<void>("Service.SaveSecrets", payload),
   OpenPermissionPane: (pane: string) => call<void>("Service.OpenPermissionPane", pane),

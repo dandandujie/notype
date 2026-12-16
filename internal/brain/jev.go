@@ -85,10 +85,13 @@ func (a JEVAnswer) ValidatedChoice(options map[string]string) (string, bool) {
 	return a.Choice, true
 }
 
-// JEVUsage records token counts (TypeSafe JEV bills input only; output is free).
+// JEVUsage records token counts (Decisions APIs bill input only; output is 0).
+// Supports both OpenRouter/TypeSafe (`input_tokens`) and Google AI Studio (`total_input_tokens`).
 type JEVUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens       int `json:"input_tokens"`
+	OutputTokens      int `json:"output_tokens"`
+	TotalInputTokens  int `json:"total_input_tokens,omitempty"`
+	TotalOutputTokens int `json:"total_output_tokens,omitempty"`
 }
 
 // JEVResponse is the normalized response from both /v1/systemone and /api/v1/decisions.
@@ -123,11 +126,10 @@ type JEVStepCheck struct {
 	LatencyMs   int64
 }
 
-// JEVClient calls TypeSafe JEV 1.14 using the exact wire formats verified from
-// freefall/decide/jev.py and tiptour-macos/VoiceDecision.swift:
-//   - OpenRouter (/api/v1/decisions): inline image_url parts inside `state` array.
-//   - Direct TypeSafe (/v1/systemone): `assets` with `{type:"image",format:"jpg",data_base64}`
-//     plus required `TypeSafe-Danger-Zone-Images: true` header.
+// JEVClient calls Tier 1 System One Decision models across three wire protocols:
+//   - Google AI Studio (/v1beta/decisions): `x-goog-api-key` + `input` content blocks (Gemini Decision 2, noul/choice/score).
+//   - OpenRouter (/api/v1/decisions): Bearer token + inline image_url parts inside `state` array (JEV 1.14 or Gemini Decision 2).
+//   - Direct TypeSafe (/v1/systemone): `assets` with `{type:"image",format:"jpg",data_base64}` + `TypeSafe-Danger-Zone-Images: true`.
 type JEVClient struct {
 	HTTPClient *http.Client
 	Provider   config.JEVProvider
@@ -143,6 +145,14 @@ func NewJEVClient(cfg config.Config, secrets config.Secrets) *JEVClient {
 	apiKey := ""
 
 	switch provider {
+	case config.JEVProviderGemini:
+		if baseURL == "" {
+			baseURL = "https://generativelanguage.googleapis.com/v1beta/decisions"
+		}
+		if model == "" {
+			model = "gemini-decision-2"
+		}
+		apiKey = secrets.GeminiAPIKey
 	case config.JEVProviderTypeSafe:
 		if baseURL == "" {
 			baseURL = "https://openrouter.ai/api/v1/systemone"
@@ -174,11 +184,23 @@ func (c *JEVClient) Enabled() bool {
 	return c != nil && c.Provider != config.JEVProviderDisabled && c.APIKey != "" && c.BaseURL != ""
 }
 
+// SupportsBox reports whether the active Decision model supports the visual `box` primitive.
+// TypeSafe JEV 1.14 supports `box`; Google Gemini Decision 2 supports `noul`, `choice`, and `score` only.
+func (c *JEVClient) SupportsBox() bool {
+	if c == nil {
+		return false
+	}
+	if c.Provider == config.JEVProviderGemini {
+		return false
+	}
+	return !strings.Contains(strings.ToLower(c.Model), "gemini-decision")
+}
+
 // Query sends one parallel System One request, formatting optional JPEG images
-// according to the exact OpenRouter vs direct TypeSafe wire contract.
+// according to the exact Google AI Studio, OpenRouter, or direct TypeSafe wire contract.
 func (c *JEVClient) Query(ctx context.Context, evidence map[string]any, questions map[string]JEVQuestion, jpegBase64 string) (JEVResponse, int64, error) {
 	if !c.Enabled() {
-		return JEVResponse{}, 0, fmt.Errorf("JEV client is disabled or missing API key")
+		return JEVResponse{}, 0, fmt.Errorf("Decision client is disabled or missing API key")
 	}
 
 	body := map[string]any{
@@ -187,7 +209,26 @@ func (c *JEVClient) Query(ctx context.Context, evidence map[string]any, question
 	}
 
 	hasImage := jpegBase64 != ""
-	if c.Provider == config.JEVProviderOpenRouter {
+	switch c.Provider {
+	case config.JEVProviderGemini:
+		// Google AI Studio Decisions API (/v1beta/decisions) uses `input` content blocks.
+		evBytes, _ := json.Marshal(evidence)
+		inputs := []any{
+			map[string]any{
+				"type": "text",
+				"text": string(evBytes),
+			},
+		}
+		if hasImage {
+			inputs = append(inputs, map[string]any{
+				"type":       "image",
+				"data":       jpegBase64,
+				"mime_type":  "image/jpeg",
+				"resolution": "medium",
+			})
+		}
+		body["input"] = inputs
+	case config.JEVProviderOpenRouter:
 		// OpenRouter Decisions API takes inline image_url parts inside a `state` array.
 		if hasImage {
 			evBytes, _ := json.Marshal(evidence)
@@ -203,7 +244,7 @@ func (c *JEVClient) Query(ctx context.Context, evidence map[string]any, question
 		} else {
 			body["state"] = evidence
 		}
-	} else {
+	default:
 		// Direct TypeSafe System One API uses `assets` + `TypeSafe-Danger-Zone-Images: true`.
 		if hasImage {
 			const frameRef = "screen_frame_0"
@@ -230,11 +271,17 @@ func (c *JEVClient) Query(ctx context.Context, evidence map[string]any, question
 		return JEVResponse{}, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	if c.Provider == config.JEVProviderOpenRouter {
+	switch c.Provider {
+	case config.JEVProviderGemini:
+		req.Header.Set("x-goog-api-key", c.APIKey)
+	case config.JEVProviderOpenRouter:
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 		req.Header.Set("X-Title", "NoType Skydive Agent")
-	} else if hasImage {
-		req.Header.Set("TypeSafe-Danger-Zone-Images", "true")
+	default:
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		if hasImage {
+			req.Header.Set("TypeSafe-Danger-Zone-Images", "true")
+		}
 	}
 
 	resp, err := c.HTTPClient.Do(req)
@@ -249,12 +296,21 @@ func (c *JEVClient) Query(ctx context.Context, evidence map[string]any, question
 		return JEVResponse{}, latency, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return JEVResponse{}, latency, fmt.Errorf("JEV HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return JEVResponse{}, latency, fmt.Errorf("Decision API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
 	}
 
 	var parsed JEVResponse
 	if err := json.Unmarshal(respBytes, &parsed); err != nil {
-		return JEVResponse{}, latency, fmt.Errorf("decode JEV response: %w", err)
+		return JEVResponse{}, latency, fmt.Errorf("decode Decision response: %w", err)
+	}
+	if parsed.Model == "" {
+		parsed.Model = c.Model
+	}
+	if parsed.Usage.InputTokens == 0 && parsed.Usage.TotalInputTokens > 0 {
+		parsed.Usage.InputTokens = parsed.Usage.TotalInputTokens
+	}
+	if parsed.Usage.OutputTokens == 0 && parsed.Usage.TotalOutputTokens > 0 {
+		parsed.Usage.OutputTokens = parsed.Usage.TotalOutputTokens
 	}
 	return parsed, latency, nil
 }
@@ -345,17 +401,20 @@ func (c *JEVClient) DecideAndLocate(
 		"point":        "Show where a control is without activating it",
 	}
 
+	supportsBox := c.SupportsBox()
 	routeCriteria := map[string]string{
 		"ax_action":          "One candidate in target_control completes the request with a single click/press/point.",
-		"box_click":          "A single click on a visible UI element in the image (not listed in target_control) completes the request.",
 		"guide_only":         "The user is only asking where something is or how to find a control, not asking to click it.",
 		"multi_step_planner": "Requires multiple steps, typing text, navigating menus/pages, or reasoning beyond one control.",
+	}
+	if supportsBox {
+		routeCriteria["box_click"] = "A single click on a visible UI element in the image (not listed in target_control) completes the request."
 	}
 
 	questions := map[string]JEVQuestion{
 		"is_for_me": {
 			Type:         "noul",
-			Instructions: "Is user_request an actionable instruction or question directed at the macOS desktop assistant?",
+			Instructions: "Is user_request an actionable instruction or question directed at the desktop assistant?",
 		},
 		"route": {
 			Type:         "choice",
@@ -385,9 +444,11 @@ func (c *JEVClient) DecideAndLocate(
 			Type:         "noul",
 			Instructions: "Is the UI target requested by user_request currently visible in the attached screenshot?",
 		}
-		questions["target_box"] = JEVQuestion{
-			Type:         "box",
-			Instructions: fmt.Sprintf("the UI control or button in the screenshot to target for: %s", prompt),
+		if supportsBox {
+			questions["target_box"] = JEVQuestion{
+				Type:         "box",
+				Instructions: fmt.Sprintf("the UI control or button in the screenshot to target for: %s", prompt),
+			}
 		}
 	}
 

@@ -12,9 +12,9 @@
 | 维度 | 官方 Skydive | NoType v2（本项目） |
 | :--- | :--- | :--- |
 | **支持平台** | 仅 macOS（Windows 规划中） | **macOS + Windows + Linux**（零 CGO 单二进制） |
-| **月度成本** | \$100–\$500/月（含额度限制） | **按量付费 / 本地 \$0**（JEV \$0.042/M 输入、\$0 输出） |
-| **响应延迟** | 全程云端多模态流式 | **Tier 0 ~1ms · Tier 1 JEV ~50–70ms · Tier 2 逐行流式** |
-| **模型选择** | 绑定官方闭源模型 | **自由切换** TypeSafe JEV 1.14 / Gemini Flash Lite / Qwen / DeepSeek / Ollama |
+| **月度成本** | \$100–\$500/月（含额度限制） | **按量付费 / 免费额度 / 本地 \$0**（Gemini Decision 2 有免费额度、JEV \$0.042/M） |
+| **响应延迟** | 全程云端多模态流式 | **Tier 0 ~1ms · Tier 1 Decision ~50–170ms · Tier 2 逐行流式** |
+| **模型选择** | 绑定官方闭源模型 | **自由切换** Gemini Decision 2 / TypeSafe JEV 1.14 / Gemini Flash Lite / Qwen / Ollama |
 | **语音隐私** | 上传云端处理 | **本机回环 Whisper**（强制仅允许 `127.0.0.1` / `::1`，禁止外发） |
 | **生态扩展** | 封闭桌面应用 | 内置零依赖 **MCP Stdio Server**（`notype mcp`），可被 Claude / Cursor 调用 |
 
@@ -34,10 +34,11 @@
                 │ 未命中简单语法
                 ▼
 ┌─────────────────────────────────────────────────────────────┐
-│ Tier 1 · TypeSafe JEV 1.14 极速决策 (~50–70ms · ~$0.00001)   │
+│ Tier 1 · System One 极速决策（双引擎自由切换）                │
+│ · Google Gemini Decision 2（直连 AI Studio 免费额度 / OR）   │
+│ · TypeSafe JEV 1.14（~50ms + Visual Box 一步视觉框选）       │
 │ 1) 零图片 Token 快车道：AX 控件树 + Vision OCR 候选直接打分    │
-│ 2) 未命中时回退 JEV box 视觉定位 + 目标连续性校验 (IoU≥0.6)   │
-│ 支持 OpenRouter Decisions API 与 TypeSafe SystemOne 双协议    │
+│ 2) JEV 模式支持 box 视觉定位；Gemini 模式未命中无缝回退 Tier 2 │
 └───────────────┬─────────────────────────────────────────────┘
                 │ 复杂多步任务
                 ▼
@@ -88,8 +89,8 @@
 ### 2. 配置模型与语音
 
 点击控制面板右上角 **设置**：
-- **最省心方案（推荐）**：填入一个 **OpenRouter API Key**，即可同时驱动 Tier 1 `typesafe/jev-1.14` 与 Tier 2 `google/gemini-2.5-flash-lite`。
-- **直连 TypeSafe**：JEV 通道切换为 `TypeSafe System One (jev-latest)` 并填入 TypeSafe API Key。
+- **零门槛 / 最高决策精度（推荐）**：选择 **Google AI Studio · Gemini Decision 2** 并填入 `GEMINI_API_KEY`（官方提供**免费额度**，付费 \$0.10/M 输入、\$0 输出，自动兼容无 `box` 原语路由）。
+- **极致延迟 + 一步视觉定位**：填入 **OpenRouter API Key**，选择 `typesafe/jev-1.14`（~50ms + Visual Box）或 `google/gemini-decision-2`，并同时驱动 Tier 2 `google/gemini-2.5-flash-lite`。
 - **全本地免费方案**：Planner Endpoint 指向本地 Ollama（例如 `127.0.0.1:11434/v1/chat/completions`），并启动本地 `whisper.cpp` 服务填入 `127.0.0.1:8178/v1/audio/transcriptions`。
 
 ### 3. 快捷键

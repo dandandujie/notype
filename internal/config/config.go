@@ -20,13 +20,14 @@ const (
 	ModeGuide      ExecutionMode = "guide"      // Circle, point, and explain on overlay; never click.
 )
 
-// JEVProvider selects which endpoint serves TypeSafe JEV decisions.
+// JEVProvider selects which endpoint serves Tier 1 System One decisions (JEV / Gemini Decision 2).
 type JEVProvider string
 
 const (
-	JEVProviderOpenRouter JEVProvider = "openrouter" // OpenRouter Decisions API
-	JEVProviderTypeSafe   JEVProvider = "typesafe"   // Direct TypeSafe SystemOne API
-	JEVProviderDisabled   JEVProvider = "disabled"   // Skip JEV fast lane; use heuristic + planner
+	JEVProviderOpenRouter JEVProvider = "openrouter" // OpenRouter Decisions API (typesafe/jev-1.14 or google/gemini-decision-2)
+	JEVProviderGemini     JEVProvider = "gemini"     // Direct Google AI Studio Decisions API (gemini-decision-2, free tier available)
+	JEVProviderTypeSafe   JEVProvider = "typesafe"   // Direct TypeSafe SystemOne API (jev-latest)
+	JEVProviderDisabled   JEVProvider = "disabled"   // Skip Tier 1 fast lane; use heuristic + planner
 )
 
 // SecretStore abstracts OS keychain/credential storage (mygo.Secrets in app, memory in tests).
@@ -93,12 +94,14 @@ func DefaultConfig() Config {
 type Secrets struct {
 	TypeSafeAPIKey   string `json:"typesafeApiKey,omitempty"`
 	OpenRouterAPIKey string `json:"openrouterApiKey,omitempty"`
+	GeminiAPIKey     string `json:"geminiApiKey,omitempty"`
 	PlannerAPIKey    string `json:"plannerApiKey,omitempty"`
 }
 
 const (
 	KeyTypeSafe   = "typesafe_api_key"
 	KeyOpenRouter = "openrouter_api_key"
+	KeyGemini     = "gemini_api_key"
 	KeyPlanner    = "planner_api_key"
 )
 
@@ -197,6 +200,7 @@ func (m *Manager) ResolveSecrets() Secrets {
 	return Secrets{
 		TypeSafeAPIKey:   get(KeyTypeSafe, "TYPESAFE_API_KEY"),
 		OpenRouterAPIKey: get(KeyOpenRouter, "OPENROUTER_API_KEY"),
+		GeminiAPIKey:     get(KeyGemini, "GEMINI_API_KEY"),
 		PlannerAPIKey:    get(KeyPlanner, "NOTYPE_PLANNER_API_KEY"),
 	}
 }

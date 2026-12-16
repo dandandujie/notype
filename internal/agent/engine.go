@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -174,7 +175,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 				rec.Summary = "已中止"
 			} else {
 				rec.Status = "error"
-				rec.Summary = safety.Redact(err.Error(), secrets.OpenRouterAPIKey, secrets.TypeSafeAPIKey, secrets.PlannerAPIKey)
+				rec.Summary = safety.Redact(err.Error(), secrets.OpenRouterAPIKey, secrets.TypeSafeAPIKey, secrets.GeminiAPIKey, secrets.PlannerAPIKey)
 			}
 		}
 		if e.ledger != nil {
@@ -276,26 +277,30 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 	jev := brain.NewJEVClient(cfg, secrets)
 	planner := brain.NewPlannerClient(cfg, secrets)
 
-	// --- TIER 1: TypeSafe JEV 1.14 System One Fast Lane ---
-	// Like TipTour: when AX+OCR candidates already exist, try zero-image-token JEV first
-	// (~50ms, ~$0.00001, screen images stay on Mac). Only send image for Box when needed.
+	// --- TIER 1: System One Decision Fast Lane (TypeSafe JEV 1.14 or Google Gemini Decision 2) ---
+	// When AX+OCR candidates already exist, try zero-image-token Decision first
+	// (screen images stay local). Only send image for Box when the active model supports `box`.
 	if jev.Enabled() {
+		decisionLabel := "JEV"
+		if strings.Contains(strings.ToLower(jev.Model), "gemini-decision") {
+			decisionLabel = "Gemini Decision 2"
+		}
 		e.emitOverlay(overlay.State{
 			Active:     true,
 			Mode:       string(cfg.Mode),
 			Tier:       "tier1-jev",
-			StatusText: "JEV 极速定位中…",
+			StatusText: decisionLabel + " 极速定位中…",
 		})
 		sendImage := len(elements) == 0
 		dec, err := jev.DecideAndLocate(ctx, prompt, app, elements, frame, cfg.Mode, sendImage)
 		if err == nil {
 			rec.Clocks.InferenceMs += dec.LatencyMs
 			rec.InputTokens += dec.InputTokens
-			rec.EstimatedUSD += telemetry.EstimateJEVCostUSD(dec.InputTokens)
+			rec.EstimatedUSD += telemetry.EstimateDecisionCostUSD(jev.Model, dec.InputTokens)
 
 			if dec.IsForMe < 0.35 {
 				rec.Tier = "tier1-jev"
-				rec.Summary = "JEV 判定该指令并非控屏请求，已忽略"
+				rec.Summary = decisionLabel + " 判定该指令并非控屏请求，已忽略"
 				e.emitOverlay(overlay.State{Active: false})
 				return finish(nil)
 			}
@@ -311,23 +316,23 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 					}
 					rec.Clocks.DispatchMs = time.Since(dispStart).Milliseconds()
 					rec.StepsExecuted = 1
-					rec.Summary = fmt.Sprintf("JEV 一步命中 [%s] %s（%dms）", firstNonEmpty(el.Source, "ax"), firstNonEmpty(el.Title, el.ID), dec.LatencyMs)
+					rec.Summary = fmt.Sprintf("%s 一步命中 [%s] %s（%dms）", decisionLabel, firstNonEmpty(el.Source, "ax"), firstNonEmpty(el.Title, el.ID), dec.LatencyMs)
 					e.emitStep(StepEvent{RunID: runID, Tier: rec.Tier, Action: string(cmd.Type), Detail: rec.Summary, Status: "done", LatencyMs: dec.LatencyMs})
 					return finish(nil)
 				}
 			}
 
-			// Case 1B: Visual Box grounding (if not already sent image, retry once with image for box_click).
-			if dec.Route == "box_click" && dec.TargetBox == nil && !sendImage && frame.JPEGBASE64 != "" {
+			// Case 1B: Visual Box grounding (TypeSafe JEV only; Gemini Decision 2 falls through to Tier 2 Planner).
+			if jev.SupportsBox() && dec.Route == "box_click" && dec.TargetBox == nil && !sendImage && frame.JPEGBASE64 != "" {
 				if boxDec, err2 := jev.DecideAndLocate(ctx, prompt, app, elements, frame, cfg.Mode, true); err2 == nil {
 					dec = boxDec
 					rec.Clocks.InferenceMs += boxDec.LatencyMs
 					rec.InputTokens += boxDec.InputTokens
-					rec.EstimatedUSD += telemetry.EstimateJEVCostUSD(boxDec.InputTokens)
+					rec.EstimatedUSD += telemetry.EstimateDecisionCostUSD(jev.Model, boxDec.InputTokens)
 				}
 			}
 
-			if (dec.Route == "box_click" || dec.Route == "guide_only") && dec.TargetBox != nil &&
+			if jev.SupportsBox() && (dec.Route == "box_click" || dec.Route == "guide_only") && dec.TargetBox != nil &&
 				dec.TargetVisible >= 0.5 && dec.TargetBoxConf >= cfg.JEVBoxThreshold && frame.Width > 0 {
 				rec.Tier = "tier1-jev"
 				bounds := dec.TargetBox.ToLogicalBounds(frame.Width, frame.Height)
@@ -344,7 +349,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 				return finish(nil)
 			}
 		} else {
-			e.emitStep(StepEvent{RunID: runID, Tier: "tier1-jev", Action: "fallback", Detail: "JEV 未命中，自动切换流式 Planner: " + safety.Redact(err.Error(), secrets.OpenRouterAPIKey, secrets.TypeSafeAPIKey), Status: "running"})
+			e.emitStep(StepEvent{RunID: runID, Tier: "tier1-jev", Action: "fallback", Detail: decisionLabel + " 未命中，自动切换流式 Planner: " + safety.Redact(err.Error(), secrets.OpenRouterAPIKey, secrets.TypeSafeAPIKey, secrets.GeminiAPIKey), Status: "running"})
 		}
 	}
 
@@ -402,7 +407,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 				if chk, err := jev.VerifyStep(ctx, prompt, cmd, app); err == nil {
 					jevRisk = chk.IsRisky
 					rec.InputTokens += chk.InputTokens
-					rec.EstimatedUSD += telemetry.EstimateJEVCostUSD(chk.InputTokens)
+					rec.EstimatedUSD += telemetry.EstimateDecisionCostUSD(jev.Model, chk.InputTokens)
 				}
 			}
 

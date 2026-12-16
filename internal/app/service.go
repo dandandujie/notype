@@ -44,6 +44,7 @@ type AppState struct {
 type SecretPayload struct {
 	TypeSafeAPIKey   string `json:"typesafeApiKey"`
 	OpenRouterAPIKey string `json:"openrouterApiKey"`
+	GeminiAPIKey     string `json:"geminiApiKey"`
 	PlannerAPIKey    string `json:"plannerApiKey"`
 }
 
@@ -101,7 +102,7 @@ func (s *Service) GetState() (AppState, error) {
 		Permissions: perms,
 		FrontApp:    front,
 		Running:     s.engine.IsRunning(),
-		HasJEVKey:   sec.OpenRouterAPIKey != "" || sec.TypeSafeAPIKey != "",
+		HasJEVKey:   sec.OpenRouterAPIKey != "" || sec.TypeSafeAPIKey != "" || sec.GeminiAPIKey != "",
 		HasPlanKey:  sec.PlannerAPIKey != "" || sec.OpenRouterAPIKey != "",
 		RecentRuns:  runs,
 	}, nil
@@ -179,6 +180,11 @@ func (s *Service) SaveSecrets(payload SecretPayload) error {
 			return err
 		}
 	}
+	if payload.GeminiAPIKey != "" {
+		if err := s.cfgMgr.SaveSecret(config.KeyGemini, payload.GeminiAPIKey); err != nil {
+			return err
+		}
+	}
 	if payload.PlannerAPIKey != "" {
 		if err := s.cfgMgr.SaveSecret(config.KeyPlanner, payload.PlannerAPIKey); err != nil {
 			return err
@@ -199,7 +205,7 @@ func (s *Service) TestJEV() JEVPingResult {
 	sec := s.cfgMgr.ResolveSecrets()
 	client := brain.NewJEVClient(cfg, sec)
 	if !client.Enabled() {
-		return JEVPingResult{OK: false, Message: "未配置 OpenRouter 或 TypeSafe API Key"}
+		return JEVPingResult{OK: false, Message: "未配置 Gemini / OpenRouter / TypeSafe API Key"}
 	}
 
 	resp, latency, err := client.Query(ctx, map[string]any{"text": "User clicked Save button."}, map[string]brain.JEVQuestion{
@@ -209,7 +215,7 @@ func (s *Service) TestJEV() JEVPingResult {
 		},
 	}, "")
 	if err != nil {
-		clean := safety.Redact(err.Error(), sec.OpenRouterAPIKey, sec.TypeSafeAPIKey, sec.PlannerAPIKey)
+		clean := safety.Redact(err.Error(), sec.OpenRouterAPIKey, sec.TypeSafeAPIKey, sec.GeminiAPIKey, sec.PlannerAPIKey)
 		return JEVPingResult{OK: false, LatencyMs: latency, Message: clean}
 	}
 	return JEVPingResult{
