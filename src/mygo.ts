@@ -18,6 +18,7 @@ export interface Config {
   language: string;
   excludedBundleIds: string[];
   appNotes: Record<string, string>;
+  privateCapture?: boolean;
   confirmRisky: boolean;
   maxStepsPerRun: number;
 }

@@ -122,6 +122,7 @@ open_app "<AppName>"
 box <x> <y> <w> <h> "<label>"
 circle <x> <y> <r> "<label>"
 arrow <x1> <y1> <x2> <y2> "<label>"
+inspect <x> <y> <w> <h>      (zoom into a small region; you receive the cropped image next turn)
 answer "<full written answer>"
 say "<brief status>"
 wait <ms>                    (max 10000)

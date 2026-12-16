@@ -437,6 +437,19 @@ export const App: React.FC = () => {
             />
           </div>
 
+          <div className="field">
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={Boolean(cfgDraft.privateCapture)}
+                onChange={(e) =>
+                  setCfgDraft({ ...cfgDraft, privateCapture: e.target.checked })
+                }
+              />
+              <span>单应用私密截屏（发送前将前台应用以外的像素全部涂黑）</span>
+            </label>
+          </div>
+
           <div className="settings-footer">
             <button className="btn-secondary" onClick={handleTestJEV}>
               测试 JEV 连通

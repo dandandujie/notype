@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"notype/internal/brain"
+	"notype/internal/capture"
 	"notype/internal/config"
 	"notype/internal/native"
 	"notype/internal/overlay"
@@ -50,6 +51,8 @@ type Engine struct {
 	ledger  *telemetry.Ledger
 	cb      Callbacks
 	kill    *safety.KillSwitch
+	gate    *capture.ChangeGate
+	ring    *capture.FrameRing
 
 	mu          sync.Mutex
 	running     bool
@@ -64,6 +67,8 @@ func NewEngine(cfgMgr *config.Manager, driver native.Driver, ledger *telemetry.L
 		grammar:     brain.NewInstantGrammar(),
 		ledger:      ledger,
 		cb:          cb,
+		gate:        capture.NewChangeGate(1.5, 2*time.Second),
+		ring:        capture.NewFrameRing(8),
 		pendingConf: map[string]chan bool{},
 	}
 	e.kill = safety.NewKillSwitch(time.Second, func(reason string) {
@@ -169,7 +174,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 				rec.Summary = "已中止"
 			} else {
 				rec.Status = "error"
-				rec.Summary = err.Error()
+				rec.Summary = safety.Redact(err.Error(), secrets.OpenRouterAPIKey, secrets.TypeSafeAPIKey, secrets.PlannerAPIKey)
 			}
 		}
 		if e.ledger != nil {
@@ -245,6 +250,18 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 	}()
 	wg.Wait()
 	rec.Clocks.ObservationMs = time.Since(obsStart).Milliseconds()
+
+	// Push frame into ChangeGate + FrameRing, and apply PrivateCapture blackout mask if enabled.
+	if frame.JPEGBASE64 != "" {
+		e.ring.Push(frame)
+		if cfg.PrivateCapture {
+			if box, ok := capture.BoundingBoxOfElements(axEls, 48, 64); ok {
+				if masked, litOut, err := capture.MaskOutsideRects(frame.JPEGBASE64, frame.Width, frame.Height, []native.Bounds{box}, 6); err == nil && litOut <= capture.MaxLitOutside {
+					frame.JPEGBASE64 = masked
+				}
+			}
+		}
+	}
 
 	// Fuse AX + Vision OCR candidates (AX first for background cursor-free control).
 	elements := make([]native.AXElement, 0, len(axEls)+len(ocrEls))
@@ -327,79 +344,112 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 				return finish(nil)
 			}
 		} else {
-			e.emitStep(StepEvent{RunID: runID, Tier: "tier1-jev", Action: "fallback", Detail: "JEV 未命中，自动切换流式 Planner: " + err.Error(), Status: "running"})
+			e.emitStep(StepEvent{RunID: runID, Tier: "tier1-jev", Action: "fallback", Detail: "JEV 未命中，自动切换流式 Planner: " + safety.Redact(err.Error(), secrets.OpenRouterAPIKey, secrets.TypeSafeAPIKey), Status: "running"})
 		}
 	}
 
-	// --- TIER 2: Lightweight Streaming Line-by-Line Planner ---
+	// --- TIER 2: Lightweight Streaming Line-by-Line Planner (supports inspect zoom follow-up) ---
 	rec.Tier = "tier2-planner"
 	if !planner.Enabled() {
 		return finish(fmt.Errorf("未配置可用的 JEV 或 Planner API Key，请在设置中填入 OpenRouter / TypeSafe / 模型密钥"))
 	}
 
-	e.emitOverlay(overlay.State{
-		Active:     true,
-		Mode:       string(cfg.Mode),
-		Tier:       rec.Tier,
-		StatusText: fmt.Sprintf("流式规划中 (%s)…", cfg.PlannerModel),
-	})
-
-	cmdCh := make(chan brain.Command, 16)
-	planErrCh := make(chan error, 1)
-	var planUsage brain.PlannerUsage
-
-	go func() {
-		defer close(cmdCh)
-		u, err := planner.StreamPlan(ctx, prompt, app, elements, frame, cfg.Mode, cfg.AppNotes[app.Name], cmdCh)
-		planUsage = u
-		planErrCh <- err
-	}()
-
 	steps := 0
-	for cmd := range cmdCh {
-		if ctx.Err() != nil {
-			break
-		}
-		if steps >= cfg.MaxStepsPerRun {
-			e.emitStep(StepEvent{RunID: runID, Tier: rec.Tier, Action: "limit", Detail: "已达单次最大步数上限", Status: "done"})
-			break
-		}
+	curFrame := frame
+	curPrompt := prompt
+	for turn := 0; turn < 2; turn++ {
+		e.emitOverlay(overlay.State{
+			Active:     true,
+			Mode:       string(cfg.Mode),
+			Tier:       rec.Tier,
+			StatusText: fmt.Sprintf("流式规划中 (%s)…", cfg.PlannerModel),
+		})
 
-		jevRisk := 0.0
-		if jev.Enabled() && !isReadOnlyCmd(cmd.Type) {
-			if chk, err := jev.VerifyStep(ctx, prompt, cmd, app); err == nil {
-				jevRisk = chk.IsRisky
-				rec.InputTokens += chk.InputTokens
-				rec.EstimatedUSD += telemetry.EstimateJEVCostUSD(chk.InputTokens)
+		cmdCh := make(chan brain.Command, 16)
+		planErrCh := make(chan error, 1)
+		var planUsage brain.PlannerUsage
+
+		go func(f native.ScreenFrame, pr string) {
+			defer close(cmdCh)
+			u, err := planner.StreamPlan(ctx, pr, app, elements, f, cfg.Mode, cfg.AppNotes[app.Name], cmdCh)
+			planUsage = u
+			planErrCh <- err
+		}(curFrame, curPrompt)
+
+		var inspectCmd *brain.Command
+		for cmd := range cmdCh {
+			if ctx.Err() != nil {
+				break
+			}
+			if steps >= cfg.MaxStepsPerRun {
+				e.emitStep(StepEvent{RunID: runID, Tier: rec.Tier, Action: "limit", Detail: "已达单次最大步数上限", Status: "done"})
+				break
+			}
+			if cmd.Type == brain.CmdInspect {
+				cp := cmd
+				inspectCmd = &cp
+				e.emitOverlay(overlay.State{
+					Active: true, Mode: string(cfg.Mode), Tier: rec.Tier,
+					StatusText: "局部放大巡检中…",
+					Highlights: []overlay.Highlight{{X: cmd.X, Y: cmd.Y, W: cmd.W, H: cmd.H, Label: "inspect 局部放大", Kind: "guide"}},
+				})
+				e.emitStep(StepEvent{RunID: runID, Tier: rec.Tier, Action: "inspect", Detail: fmt.Sprintf("局部放大 (%.0f,%.0f %.0fx%.0f)", cmd.X, cmd.Y, cmd.W, cmd.H), Status: "running"})
+				continue
+			}
+
+			jevRisk := 0.0
+			if jev.Enabled() && !isReadOnlyCmd(cmd.Type) {
+				if chk, err := jev.VerifyStep(ctx, prompt, cmd, app); err == nil {
+					jevRisk = chk.IsRisky
+					rec.InputTokens += chk.InputTokens
+					rec.EstimatedUSD += telemetry.EstimateJEVCostUSD(chk.InputTokens)
+				}
+			}
+
+			dispStart := time.Now()
+			if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, elByID, cmd, jevRisk); err != nil {
+				return finish(err)
+			}
+			rec.Clocks.DispatchMs += time.Since(dispStart).Milliseconds()
+			steps++
+
+			if cmd.Type == brain.CmdDone {
+				if cmd.Text != "" {
+					rec.Summary = cmd.Text
+				}
+				inspectCmd = nil
+				break
 			}
 		}
 
-		dispStart := time.Now()
-		if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, elByID, cmd, jevRisk); err != nil {
-			return finish(err)
+		planErr := <-planErrCh
+		rec.Clocks.InferenceMs += planUsage.TotalMs
+		rec.InputTokens += planUsage.InputTokens
+		rec.OutputTokens += planUsage.OutputTokens
+		rec.EstimatedUSD += telemetry.EstimateLightweightPlannerCostUSD(planUsage.InputTokens, planUsage.OutputTokens)
+		if planErr != nil {
+			return finish(planErr)
 		}
-		rec.Clocks.DispatchMs += time.Since(dispStart).Milliseconds()
-		steps++
 
-		if cmd.Type == brain.CmdDone {
-			if cmd.Text != "" {
-				rec.Summary = cmd.Text
+		if inspectCmd != nil && turn == 0 && frame.JPEGBASE64 != "" {
+			if cropped, cw, ch, err := capture.CropJPEG(frame.JPEGBASE64, frame.Width, frame.Height, inspectCmd.X, inspectCmd.Y, inspectCmd.W, inspectCmd.H); err == nil {
+				curFrame = native.ScreenFrame{
+					Width:       int(inspectCmd.W),
+					Height:      int(inspectCmd.H),
+					ImageWidth:  cw,
+					ImageHeight: ch,
+					JPEGBASE64:  cropped,
+				}
+				curPrompt = fmt.Sprintf("%s\n[Zoomed inspect crop origin=(%.0f,%.0f) size=%.0fx%.0f; add origin offset to screen coordinates]", prompt, inspectCmd.X, inspectCmd.Y, inspectCmd.W, inspectCmd.H)
+				continue
 			}
-			break
 		}
+		break
 	}
 
-	planErr := <-planErrCh
-	rec.Clocks.InferenceMs += planUsage.TotalMs
-	rec.InputTokens += planUsage.InputTokens
-	rec.OutputTokens += planUsage.OutputTokens
-	rec.EstimatedUSD += telemetry.EstimateLightweightPlannerCostUSD(planUsage.InputTokens, planUsage.OutputTokens)
 	rec.StepsExecuted = steps
 	if rec.Summary == "" {
 		rec.Summary = fmt.Sprintf("流式规划执行 %d 步完成", steps)
-	}
-	if planErr != nil {
-		return finish(planErr)
 	}
 	e.emitStep(StepEvent{RunID: runID, Tier: rec.Tier, Action: "done", Detail: rec.Summary, Status: "done", LatencyMs: time.Since(runStart).Milliseconds()})
 	return finish(nil)

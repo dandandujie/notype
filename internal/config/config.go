@@ -53,6 +53,7 @@ type Config struct {
 	Language          string            `json:"language"`                  // ISO 639-1, e.g. "zh", "en", "auto"
 	ExcludedBundleIDs []string          `json:"excludedBundleIds"`
 	AppNotes          map[string]string `json:"appNotes"`
+	PrivateCapture    bool              `json:"privateCapture"` // Black out pixels outside active app bounds before sending frames
 	ConfirmRisky      bool              `json:"confirmRisky"`
 	MaxStepsPerRun    int               `json:"maxStepsPerRun"`
 }

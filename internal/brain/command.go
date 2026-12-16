@@ -24,6 +24,7 @@ const (
 	CmdCircle      CommandType = "circle"   // circle X Y R "label"
 	CmdArrow       CommandType = "arrow"    // arrow X1 Y1 X2 Y2 "label"
 	CmdAnswer      CommandType = "answer"   // answer "full written card"
+	CmdInspect     CommandType = "inspect"  // inspect X Y W H (zoom crop for follow-up turn)
 	CmdClear       CommandType = "clear"    // clear overlay
 	CmdSay         CommandType = "say"
 	CmdWait        CommandType = "wait"
@@ -220,6 +221,21 @@ func ParseCommandLine(line string) (Command, bool, error) {
 		if len(tokens) > 1 {
 			cmd.Text = strings.Join(tokens[1:], " ")
 		}
+		return cmd, true, nil
+
+	case "inspect":
+		if len(tokens) < 5 {
+			return cmd, false, fmt.Errorf("inspect requires x y w h")
+		}
+		x, err1 := strconv.ParseFloat(tokens[1], 64)
+		y, err2 := strconv.ParseFloat(tokens[2], 64)
+		w, err3 := strconv.ParseFloat(tokens[3], 64)
+		h, err4 := strconv.ParseFloat(tokens[4], 64)
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+			return cmd, false, fmt.Errorf("inspect invalid rect")
+		}
+		cmd.Type = CmdInspect
+		cmd.X, cmd.Y, cmd.W, cmd.H = x, y, w, h
 		return cmd, true, nil
 
 	case "clear":
