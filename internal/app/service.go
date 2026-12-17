@@ -12,6 +12,7 @@ import (
 	"notype/internal/agent"
 	"notype/internal/brain"
 	"notype/internal/config"
+	"notype/internal/memory"
 	"notype/internal/native"
 	"notype/internal/overlay"
 	"notype/internal/platform"
@@ -128,6 +129,39 @@ func (s *Service) RecordEscape() bool {
 // immediately cancelling queued model actions and releasing held modifier keys.
 func (s *Service) OnPhysicalInput(reason string) {
 	s.engine.OnPhysicalInput(reason)
+}
+
+// CancelClickPacing cancels an active Drive-mode click countdown bar.
+func (s *Service) CancelClickPacing() bool {
+	return s.engine.CancelClickPacing()
+}
+
+// ListMemoryFiles returns metadata for all virtual files in the encrypted local VFS.
+func (s *Service) ListMemoryFiles() ([]memory.FileMeta, error) {
+	vfs := s.engine.VFS()
+	if vfs == nil {
+		return nil, nil
+	}
+	return vfs.List(), nil
+}
+
+// ReadMemoryFile reads a virtual file (memory.md, preferences.md, notes.md, apps/<app>.md).
+func (s *Service) ReadMemoryFile(path string) (string, error) {
+	vfs := s.engine.VFS()
+	if vfs == nil {
+		return "", fmt.Errorf("memory VFS unavailable")
+	}
+	return vfs.Read(path)
+}
+
+// WriteMemoryFile saves encrypted content to a virtual file in local VFS.
+func (s *Service) WriteMemoryFile(path, content string) error {
+	vfs := s.engine.VFS()
+	if vfs == nil {
+		return fmt.Errorf("memory VFS unavailable")
+	}
+	_, err := vfs.Write(path, content)
+	return err
 }
 
 // TranscribeAndRun decodes base64 WAV audio, transcribes via local loopback Whisper,

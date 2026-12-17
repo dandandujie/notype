@@ -12,6 +12,7 @@ import (
 	appservice "notype/internal/app"
 	"notype/internal/config"
 	"notype/internal/mcp"
+	"notype/internal/memory"
 	"notype/internal/native"
 	"notype/internal/overlay"
 	"notype/internal/telemetry"
@@ -55,6 +56,9 @@ func main() {
 		driver := native.NewDefaultDriver()
 		defer driver.Close()
 		engine := agent.NewEngine(cfgMgr, driver, ledger, agent.Callbacks{})
+		if vfs, err := memory.NewVFS(dataDir, nil); err == nil {
+			engine.SetVFS(vfs)
+		}
 		srv := mcp.NewServer(engine, driver)
 		if err := srv.ServeStdio(context.Background(), os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
@@ -113,6 +117,11 @@ func main() {
 			}
 		},
 	})
+	if vfs, err := memory.NewVFS(dataDir, secrets); err == nil {
+		engine.SetVFS(vfs)
+	} else {
+		log.Printf("init memory vfs: %v", err)
+	}
 
 	svc := appservice.NewService(cfgMgr, driver, engine, ledger)
 	mygo.Bind(svc)

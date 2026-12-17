@@ -11,11 +11,15 @@ import (
 	"notype/internal/brain"
 	"notype/internal/capture"
 	"notype/internal/config"
+	"notype/internal/memory"
 	"notype/internal/native"
 	"notype/internal/overlay"
 	"notype/internal/safety"
 	"notype/internal/telemetry"
 )
+
+// ErrClickPacingCancelled is returned when the user cancels a Drive click during the ClickPacing countdown.
+var ErrClickPacingCancelled = errors.New("click_pacing_cancelled")
 
 // ConfirmationRequest is emitted when SafetyGate requires explicit user approval.
 type ConfirmationRequest struct {
@@ -58,11 +62,13 @@ type Engine struct {
 	axDiffer *capture.AXDiffer
 	fence    *safety.FrameFence
 	preempt  *safety.PreemptionGuard
+	vfs      *memory.VFS
 
-	mu          sync.Mutex
-	running     bool
-	cancelRun   context.CancelFunc
-	pendingConf map[string]chan bool
+	mu           sync.Mutex
+	running      bool
+	cancelRun    context.CancelFunc
+	pendingConf  map[string]chan bool
+	cancelPacing chan struct{}
 }
 
 func NewEngine(cfgMgr *config.Manager, driver native.Driver, ledger *telemetry.Ledger, cb Callbacks) *Engine {
@@ -90,12 +96,39 @@ func NewEngine(cfgMgr *config.Manager, driver native.Driver, ledger *telemetry.L
 
 func (e *Engine) KillSwitch() *safety.KillSwitch { return e.kill }
 
+// SetVFS attaches the local encrypted virtual filesystem (memory.md / preferences.md / notes.md).
+func (e *Engine) SetVFS(v *memory.VFS) {
+	e.mu.Lock()
+	e.vfs = v
+	e.mu.Unlock()
+}
+
+// VFS returns the attached virtual filesystem (may be nil in minimal headless tests).
+func (e *Engine) VFS() *memory.VFS {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.vfs
+}
+
 // OnPhysicalInput handles Skydive-style Shared Control preemption: immediately cancels
 // queued model actions, releases held modifier keys, and enters a brief settle cooldown.
 func (e *Engine) OnPhysicalInput(reason string) {
 	if e.preempt != nil {
 		e.preempt.Trigger(reason)
 	}
+}
+
+// CancelClickPacing cancels an active Drive-mode ClickPacing countdown without killing the app.
+func (e *Engine) CancelClickPacing() bool {
+	e.mu.Lock()
+	ch := e.cancelPacing
+	e.cancelPacing = nil
+	e.mu.Unlock()
+	if ch == nil {
+		return false
+	}
+	close(ch)
+	return true
 }
 
 func (e *Engine) IsRunning() bool {
@@ -109,6 +142,8 @@ func (e *Engine) IsRunning() bool {
 func (e *Engine) Stop() {
 	e.mu.Lock()
 	cancel := e.cancelRun
+	pacingCh := e.cancelPacing
+	e.cancelPacing = nil
 	for id, ch := range e.pendingConf {
 		select {
 		case ch <- false:
@@ -117,6 +152,9 @@ func (e *Engine) Stop() {
 		delete(e.pendingConf, id)
 	}
 	e.mu.Unlock()
+	if pacingCh != nil {
+		close(pacingCh)
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -404,14 +442,26 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 		var planUsage brain.PlannerUsage
 
 		axPromptBlock := axDiff.FormatForPrompt(60)
-		go func(f native.ScreenFrame, pr, controls string) {
+		mergedNote := strings.TrimSpace(cfg.AppNotes[app.Name])
+		if vfs := e.VFS(); vfs != nil {
+			if vfsCtx := vfs.BuildPromptContext(app.Name, 1400); vfsCtx != "" {
+				if mergedNote != "" {
+					mergedNote += " | " + vfsCtx
+				} else {
+					mergedNote = vfsCtx
+				}
+			}
+		}
+
+		go func(f native.ScreenFrame, pr, controls, note string) {
 			defer close(cmdCh)
-			u, err := planner.StreamPlanWithControls(ctx, pr, app, controls, f, cfg.Mode, cfg.AppNotes[app.Name], cmdCh)
+			u, err := planner.StreamPlanWithControls(ctx, pr, app, controls, f, cfg.Mode, note, cmdCh)
 			planUsage = u
 			planErrCh <- err
-		}(curFrame, curPrompt, axPromptBlock)
+		}(curFrame, curPrompt, axPromptBlock, mergedNote)
 
 		var inspectCmd *brain.Command
+		var noteReadResult string
 		for cmd := range cmdCh {
 			if ctx.Err() != nil {
 				break
@@ -429,6 +479,15 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 					Highlights: []overlay.Highlight{{X: cmd.X, Y: cmd.Y, W: cmd.W, H: cmd.H, Label: "inspect 局部放大", Kind: "guide"}},
 				})
 				e.emitStep(StepEvent{RunID: runID, Tier: rec.Tier, Action: "inspect", Detail: fmt.Sprintf("局部放大 (%.0f,%.0f %.0fx%.0f)", cmd.X, cmd.Y, cmd.W, cmd.H), Status: "running"})
+				continue
+			}
+			if cmd.Type == brain.CmdNoteRead {
+				if vfs := e.VFS(); vfs != nil {
+					if content, err := vfs.Read(cmd.NotePath); err == nil {
+						noteReadResult = fmt.Sprintf("[VFS %s]\n%s", cmd.NotePath, content)
+						e.emitStep(StepEvent{RunID: runID, Tier: rec.Tier, Action: "note_read", Detail: fmt.Sprintf("读取本地记忆 %s (%d 字节)", cmd.NotePath, len(content)), Status: "executed"})
+					}
+				}
 				continue
 			}
 
@@ -453,6 +512,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 					rec.Summary = cmd.Text
 				}
 				inspectCmd = nil
+				noteReadResult = ""
 				break
 			}
 		}
@@ -479,6 +539,10 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 				continue
 			}
 		}
+		if noteReadResult != "" && turn == 0 {
+			curPrompt = prompt + "\n" + noteReadResult
+			continue
+		}
 		break
 	}
 
@@ -492,7 +556,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 
 func isReadOnlyCmd(t brain.CommandType) bool {
 	switch t {
-	case brain.CmdAnnotate, brain.CmdCircle, brain.CmdArrow, brain.CmdAnswer, brain.CmdClear, brain.CmdSay, brain.CmdWait, brain.CmdDone:
+	case brain.CmdAnnotate, brain.CmdCircle, brain.CmdArrow, brain.CmdAnswer, brain.CmdClear, brain.CmdSay, brain.CmdWait, brain.CmdDone, brain.CmdNoteRead, brain.CmdNoteWrite, brain.CmdNoteAppend:
 		return true
 	}
 	return false
@@ -629,6 +693,9 @@ func (e *Engine) executeCommand(
 	case brain.CmdAXPress:
 		if cfg.Mode == config.ModeDrive && targetEl != nil {
 			cx, cy := targetEl.Bounds.Center()
+			if err := e.waitClickPacing(ctx, runID, tier, cfg, app, frameGen, screenW, screenH, cx, cy, firstNonEmpty(targetEl.Title, cmd.Raw), targetEl); err != nil {
+				return err
+			}
 			return e.driver.Click(ctx, cx, cy, "left", 1)
 		}
 		return e.driver.PerformAX(ctx, app.PID, cmd.ElementID, "AXPress", "")
@@ -637,12 +704,21 @@ func (e *Engine) executeCommand(
 		return e.driver.PerformAX(ctx, app.PID, cmd.ElementID, "AXSetValue", cmd.Text)
 
 	case brain.CmdClick:
+		if err := e.waitClickPacing(ctx, runID, tier, cfg, app, frameGen, screenW, screenH, cmd.X, cmd.Y, cmd.Raw, targetEl); err != nil {
+			return err
+		}
 		return e.driver.Click(ctx, cmd.X, cmd.Y, "left", 1)
 
 	case brain.CmdDoubleClick:
+		if err := e.waitClickPacing(ctx, runID, tier, cfg, app, frameGen, screenW, screenH, cmd.X, cmd.Y, cmd.Raw, targetEl); err != nil {
+			return err
+		}
 		return e.driver.Click(ctx, cmd.X, cmd.Y, "left", 2)
 
 	case brain.CmdRightClick:
+		if err := e.waitClickPacing(ctx, runID, tier, cfg, app, frameGen, screenW, screenH, cmd.X, cmd.Y, cmd.Raw, targetEl); err != nil {
+			return err
+		}
 		return e.driver.Click(ctx, cmd.X, cmd.Y, "right", 1)
 
 	case brain.CmdType:
@@ -657,6 +733,36 @@ func (e *Engine) executeCommand(
 	case brain.CmdOpenApp:
 		return e.driver.OpenApp(ctx, cmd.AppName)
 
+	case brain.CmdNoteWrite:
+		if vfs := e.VFS(); vfs != nil {
+			meta, err := vfs.Write(cmd.NotePath, cmd.Text)
+			if err != nil {
+				return err
+			}
+			e.emitStep(StepEvent{RunID: runID, Tier: tier, Action: "note_write", Detail: fmt.Sprintf("已写入加密记忆 %s (v%d)", meta.Path, meta.Version), Status: "executed"})
+		}
+		return nil
+
+	case brain.CmdNoteAppend:
+		if vfs := e.VFS(); vfs != nil {
+			meta, err := vfs.Append(cmd.NotePath, cmd.Text)
+			if err != nil {
+				return err
+			}
+			e.emitStep(StepEvent{RunID: runID, Tier: tier, Action: "note_append", Detail: fmt.Sprintf("已追加加密记忆 %s (v%d)", meta.Path, meta.Version), Status: "executed"})
+		}
+		return nil
+
+	case brain.CmdNoteRead:
+		if vfs := e.VFS(); vfs != nil {
+			content, err := vfs.Read(cmd.NotePath)
+			if err != nil {
+				return err
+			}
+			e.emitStep(StepEvent{RunID: runID, Tier: tier, Action: "note_read", Detail: fmt.Sprintf("读取 %s: %s", cmd.NotePath, content), Status: "executed"})
+		}
+		return nil
+
 	case brain.CmdAnnotate, brain.CmdCircle, brain.CmdArrow, brain.CmdAnswer, brain.CmdSay, brain.CmdDone:
 		e.emitStep(StepEvent{RunID: runID, Tier: tier, Action: string(cmd.Type), Detail: cmd.Text, Status: "guide"})
 		return nil
@@ -670,6 +776,87 @@ func (e *Engine) executeCommand(
 		}
 	}
 	return nil
+}
+
+// waitClickPacing implements Skydive's Drive-mode ClickPacing countdown cancel bar.
+func (e *Engine) waitClickPacing(ctx context.Context, runID, tier string, cfg config.Config, app native.AppInfo, frameGen uint64, screenW, screenH int, x, y float64, label string, targetEl *native.AXElement) error {
+	if cfg.Mode != config.ModeDrive || cfg.ClickPacingMs <= 0 {
+		return nil
+	}
+	durMs := cfg.ClickPacingMs
+	if durMs > 3000 {
+		durMs = 3000
+	}
+	pacingID := fmt.Sprintf("pace_%d", time.Now().UnixNano())
+	cancelCh := make(chan struct{})
+	e.mu.Lock()
+	e.cancelPacing = cancelCh
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		if e.cancelPacing == cancelCh {
+			e.cancelPacing = nil
+		}
+		e.mu.Unlock()
+	}()
+
+	hl := overlay.Highlight{X: x - 24, Y: y - 24, W: 48, H: 48, Label: label, Kind: "pacing"}
+	if targetEl != nil && targetEl.Bounds.W > 0 {
+		hl = overlay.Highlight{
+			X: targetEl.Bounds.X, Y: targetEl.Bounds.Y, W: targetEl.Bounds.W, H: targetEl.Bounds.H,
+			Label: firstNonEmpty(targetEl.Title, label), Kind: "pacing",
+		}
+	}
+	e.emitOverlay(overlay.State{
+		Active:     true,
+		Mode:       string(cfg.Mode),
+		Tier:       tier,
+		StatusText: fmt.Sprintf("即将点击 %s（%.1fs 后执行 · Esc 取消）", label, float64(durMs)/1000.0),
+		Highlights: []overlay.Highlight{hl},
+		CursorX:    x,
+		CursorY:    y,
+		ShowCursor: true,
+		Pacing: &overlay.ClickPacingState{
+			ID:         pacingID,
+			Label:      label,
+			X:          x,
+			Y:          y,
+			DurationMs: durMs,
+		},
+	})
+	e.emitStep(StepEvent{
+		RunID:  runID,
+		Tier:   tier,
+		Action: "pacing",
+		Detail: fmt.Sprintf("点击复核倒计时 %dms: %s", durMs, label),
+		Status: "pacing",
+	})
+
+	timer := time.NewTimer(time.Duration(durMs) * time.Millisecond)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		if frameGen > 0 {
+			if liveApp, err := e.driver.FrontmostApp(ctx); err == nil {
+				if ferr := e.fence.Validate(frameGen, liveApp, screenW, screenH); errors.Is(ferr, safety.ErrStaleDisplayInput) {
+					_ = e.driver.ReleaseModifiers(context.Background())
+					e.emitStep(StepEvent{RunID: runID, Tier: "safety", Action: "fence", Detail: "倒计时期间前台窗口切换，已取消点击: " + label, Status: "blocked"})
+					return ferr
+				}
+			}
+		}
+		return nil
+	case <-cancelCh:
+		_ = e.driver.ReleaseModifiers(context.Background())
+		e.emitOverlay(overlay.State{Active: false})
+		e.emitStep(StepEvent{RunID: runID, Tier: "safety", Action: "pacing", Detail: "已取消点击复核: " + label, Status: "blocked"})
+		return ErrClickPacingCancelled
+	case <-ctx.Done():
+		_ = e.driver.ReleaseModifiers(context.Background())
+		e.emitOverlay(overlay.State{Active: false})
+		return ctx.Err()
+	}
 }
 
 func (e *Engine) showOverlayForCommand(mode config.ExecutionMode, tier string, cmd brain.Command, targetEl *native.AXElement) {

@@ -123,6 +123,9 @@ box <x> <y> <w> <h> "<label>"
 circle <x> <y> <r> "<label>"
 arrow <x1> <y1> <x2> <y2> "<label>"
 inspect <x> <y> <w> <h>      (zoom into a small region; you receive the cropped image next turn)
+note_read <path>             (read local encrypted VFS: memory.md, preferences.md, notes.md, apps/<app>.md)
+note_write <path> "<text>"   (overwrite local VFS file with durable memory or task notes)
+note_append <path> "<line>"  (append a concise fact/preference line to local VFS)
 answer "<full written answer>"
 say "<brief status>"
 wait <ms>                    (max 10000)

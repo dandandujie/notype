@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"notype/internal/brain"
 	"notype/internal/config"
+	"notype/internal/memory"
 	"notype/internal/native"
 	"notype/internal/overlay"
 	"notype/internal/telemetry"
@@ -163,5 +166,120 @@ func TestEngineFrameFenceBlocksStaleWindowAndPreemptReleasesModifiers(t *testing
 	actions = mock.RecordedActions()
 	if len(actions) < 2 || actions[len(actions)-1] != "release_modifiers" {
 		t.Fatalf("expected OnPhysicalInput to trigger release_modifiers, got: %v", actions)
+	}
+}
+
+func TestEngineClickPacingCancelAndComplete(t *testing.T) {
+	tmpDir := t.TempDir()
+	sec := config.NewMemorySecretStore()
+	_ = sec.Set(config.KeyOpenRouter, "test-or-key")
+
+	origTransport := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp := brain.JEVResponse{
+			Model: "typesafe/jev-1.14",
+			Answers: map[string]brain.JEVAnswer{
+				"is_for_me":      {Type: "noul", Noul: 0.99},
+				"route":          {Type: "choice", Choice: "ax_action", Confidence: 0.95},
+				"action":         {Type: "choice", Choice: "click", Confidence: 0.98},
+				"target_control": {Type: "choice", Choice: "item1", Confidence: 0.96},
+				"is_risky":       {Type: "noul", Noul: 0.01},
+			},
+			Usage: brain.JEVUsage{InputTokens: 180},
+		}
+		b, _ := json.Marshal(resp)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(b))}, nil
+	})
+	defer func() { http.DefaultTransport = origTransport }()
+
+	cfgMgr, err := config.NewManager(tmpDir, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := cfgMgr.Get()
+	cfg.Mode = config.ModeDrive
+	cfg.ClickPacingMs = 300
+	if err := cfgMgr.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	mock := native.NewMockDriver()
+	sawPacing := make(chan struct{}, 1)
+	eng := NewEngine(cfgMgr, mock, nil, Callbacks{
+		OnOverlay: func(st overlay.State) {
+			if st.Pacing != nil {
+				select {
+				case sawPacing <- struct{}{}:
+				default:
+				}
+			}
+		},
+	})
+
+	// 1. Cancel mid-countdown -> click must never fire.
+	go func() {
+		<-sawPacing
+		eng.CancelClickPacing()
+	}()
+	_, err = eng.Execute(context.Background(), "点击导出")
+	if !errors.Is(err, ErrClickPacingCancelled) {
+		t.Fatalf("expected ErrClickPacingCancelled, got %v", err)
+	}
+	for _, act := range mock.RecordedActions() {
+		if strings.HasPrefix(act, "click:") {
+			t.Fatalf("click should not have fired after ClickPacing cancel: %v", mock.RecordedActions())
+		}
+	}
+
+	// 2. Allow shorter countdown to finish -> click fires cleanly.
+	cfg.ClickPacingMs = 40
+	_ = cfgMgr.Save(cfg)
+	_, err = eng.Execute(context.Background(), "点击导出")
+	if err != nil {
+		t.Fatalf("expected Drive click after pacing to succeed, got %v", err)
+	}
+	foundClick := false
+	for _, act := range mock.RecordedActions() {
+		if strings.HasPrefix(act, "click:") {
+			foundClick = true
+		}
+	}
+	if !foundClick {
+		t.Fatalf("expected click action after pacing completed, got %v", mock.RecordedActions())
+	}
+}
+
+func TestEngineVFSNoteCommands(t *testing.T) {
+	tmpDir := t.TempDir()
+	sec := config.NewMemorySecretStore()
+	cfgMgr, err := config.NewManager(tmpDir, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vfs, err := memory.NewVFS(tmpDir, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock := native.NewMockDriver()
+	eng := NewEngine(cfgMgr, mock, nil, Callbacks{})
+	eng.SetVFS(vfs)
+
+	cmdW, ok, err := brain.ParseCommandLine(`note_write memory.md "导出快捷键 Cmd+Shift+E"`)
+	if err != nil || !ok {
+		t.Fatalf("parse note_write: ok=%v err=%v", ok, err)
+	}
+	if err := eng.executeCommand(context.Background(), "run1", "tier2", cfgMgr.Get(), mock.App, 0, 1440, 900, nil, cmdW, 0); err != nil {
+		t.Fatalf("execute note_write: %v", err)
+	}
+	cmdA, ok, err := brain.ParseCommandLine(`note_append memory.md "首选中文提示"`)
+	if err != nil || !ok {
+		t.Fatalf("parse note_append: ok=%v err=%v", ok, err)
+	}
+	if err := eng.executeCommand(context.Background(), "run1", "tier2", cfgMgr.Get(), mock.App, 0, 1440, 900, nil, cmdA, 0); err != nil {
+		t.Fatalf("execute note_append: %v", err)
+	}
+	got, err := vfs.Read("memory.md")
+	if err != nil || !strings.Contains(got, "Cmd+Shift+E") || !strings.Contains(got, "首选中文提示") {
+		t.Fatalf("unexpected VFS content: %q err=%v", got, err)
 	}
 }

@@ -787,3 +787,143 @@ body.overlay-mode #root {
   border-left: 1px solid var(--hairline);
   padding-left: 8px;
 }
+
+/* ===== P1: ClickPacing Countdown Cancel Bar & VFS Memory Drawer ===== */
+.overlay-box.kind-pacing {
+  border-color: var(--hold);
+  box-shadow: 0 0 26px rgba(251, 191, 36, 0.52), inset 0 0 14px rgba(251, 191, 36, 0.14);
+  background: rgba(251, 191, 36, 0.1);
+}
+
+.overlay-beacon.pacing {
+  border-color: var(--hold);
+  background: rgba(251, 191, 36, 0.28);
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.9);
+}
+
+.overlay-pacing-bar {
+  position: fixed;
+  width: 210px;
+  padding: 7px 10px 8px;
+  border-radius: 10px;
+  background: rgba(13, 16, 22, 0.94);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pacing-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pacing-hint {
+  color: var(--hold);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.pacing-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.pacing-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, var(--hold), var(--cutaway));
+  animation-name: pacing-shrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes pacing-shrink {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+.pacing-banner {
+  margin: 0 14px 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.memory-pane {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.memory-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.memory-tab {
+  background: var(--surface-elevated);
+  color: var(--ink-2);
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.memory-tab.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--canopy);
+  font-weight: 600;
+}
+
+.memory-editor {
+  flex: 1;
+  min-height: 220px;
+  background: var(--surface-sunken);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  resize: vertical;
+  outline: none;
+}
+
+.memory-editor:focus {
+  border-color: var(--canopy);
+}
+
+.memory-meta {
+  font-size: 11px;
+  color: var(--ink-3);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}

@@ -19,6 +19,7 @@ export interface Config {
   excludedBundleIds: string[];
   appNotes: Record<string, string>;
   privateCapture?: boolean;
+  clickPacingMs?: number;
   confirmRisky: boolean;
   maxStepsPerRun: number;
 }
@@ -98,6 +99,14 @@ export interface OverlayHighlight {
   confidence?: number;
 }
 
+export interface ClickPacingState {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  durationMs: number;
+}
+
 export interface OverlayState {
   active: boolean;
   mode: string;
@@ -107,6 +116,14 @@ export interface OverlayState {
   cursorX?: number;
   cursorY?: number;
   showCursor: boolean;
+  pacing?: ClickPacingState;
+}
+
+export interface MemoryFileMeta {
+  path: string;
+  version: number;
+  sizeBytes: number;
+  updatedAt: string;
 }
 
 export interface JEVPingResult {
@@ -128,6 +145,12 @@ export const service = {
   RunCommand: (prompt: string) => call<RunRecord>("Service.RunCommand", prompt),
   Stop: () => call<void>("Service.Stop"),
   RecordEscape: () => call<boolean>("Service.RecordEscape"),
+  OnPhysicalInput: (reason: string) => call<void>("Service.OnPhysicalInput", reason),
+  CancelClickPacing: () => call<boolean>("Service.CancelClickPacing"),
+  ListMemoryFiles: () => call<MemoryFileMeta[]>("Service.ListMemoryFiles"),
+  ReadMemoryFile: (path: string) => call<string>("Service.ReadMemoryFile", path),
+  WriteMemoryFile: (path: string, content: string) =>
+    call<void>("Service.WriteMemoryFile", path, content),
   TranscribeAndRun: (wavBase64: string, autoRun: boolean) =>
     call<VoiceResult>("Service.TranscribeAndRun", wavBase64, autoRun),
   ConfirmAction: (id: string, approved: boolean) =>

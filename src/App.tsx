@@ -5,6 +5,7 @@ import {
   type AppState,
   type Config,
   type ConfirmationRequest,
+  type MemoryFileMeta,
   type StepEvent,
 } from "./mygo";
 
@@ -60,12 +61,19 @@ export const App: React.FC = () => {
   const [prompt, setPrompt] = useState("");
   const [steps, setSteps] = useState<StepEvent[]>([]);
   const [confirmReq, setConfirmReq] = useState<ConfirmationRequest | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [activeTab, setActiveTab] = useState<"control" | "memory" | "settings">("control");
   const [jevPing, setJevPing] = useState<string>("");
   const [voiceStatus, setVoiceStatus] = useState<string>("");
   const [voiceLevel, setVoiceLevel] = useState<number>(0);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pacingText, setPacingText] = useState<string>("");
+
+  // Encrypted local VFS memory editor state
+  const [memoryFiles, setMemoryFiles] = useState<MemoryFileMeta[]>([]);
+  const [selectedMemPath, setSelectedMemPath] = useState<string>("memory.md");
+  const [memoryDraft, setMemoryDraft] = useState<string>("");
+  const [memorySavedMsg, setMemorySavedMsg] = useState<string>("");
 
   // Settings form state
   const [cfgDraft, setCfgDraft] = useState<Config | null>(null);
@@ -97,6 +105,11 @@ export const App: React.FC = () => {
     refresh();
     const offStep = events.onStep((ev) => {
       setSteps((prev) => [ev, ...prev].slice(0, 30));
+      if (ev.action === "pacing" && ev.status === "pacing") {
+        setPacingText(ev.detail);
+      } else if (ev.action === "pacing" || ev.status === "done" || ev.status === "blocked") {
+        setPacingText("");
+      }
     });
     const offConfirm = events.onConfirm((req) => {
       setConfirmReq(req);
@@ -104,10 +117,12 @@ export const App: React.FC = () => {
     const offDone = events.onRunDone(() => {
       setBusy(false);
       setConfirmReq(null);
+      setPacingText("");
       refresh();
     });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        service.CancelClickPacing().catch(() => {});
         service.RecordEscape().catch(() => {});
       }
     };
@@ -227,6 +242,44 @@ export const App: React.FC = () => {
     setConfirmReq(null);
   };
 
+  const openMemoryTab = async () => {
+    setActiveTab("memory");
+    setMemorySavedMsg("");
+    try {
+      const list = (await service.ListMemoryFiles()) ?? [];
+      setMemoryFiles(list);
+      const target = list.find((f) => f.path === selectedMemPath)?.path || list[0]?.path || "memory.md";
+      setSelectedMemPath(target);
+      const content = await service.ReadMemoryFile(target);
+      setMemoryDraft(content || "");
+    } catch {
+      // ignore
+    }
+  };
+
+  const selectMemoryFile = async (path: string) => {
+    setSelectedMemPath(path);
+    setMemorySavedMsg("");
+    try {
+      const content = await service.ReadMemoryFile(path);
+      setMemoryDraft(content || "");
+    } catch {
+      setMemoryDraft("");
+    }
+  };
+
+  const handleSaveMemory = async () => {
+    await service.WriteMemoryFile(selectedMemPath, memoryDraft);
+    const list = (await service.ListMemoryFiles()) ?? [];
+    setMemoryFiles(list);
+    setMemorySavedMsg("已 AES-256-GCM 加密写入本地 VFS");
+  };
+
+  const handleCancelPacing = async () => {
+    await service.CancelClickPacing();
+    setPacingText("");
+  };
+
   const handleSaveSettings = async () => {
     if (!cfgDraft) return;
     await service.SaveConfig(cfgDraft);
@@ -243,7 +296,7 @@ export const App: React.FC = () => {
       setPlanKey("");
     }
     await refresh();
-    setShowSettings(false);
+    setActiveTab("control");
   };
 
   const handleTestJEV = async () => {
@@ -296,9 +349,15 @@ export const App: React.FC = () => {
           </span>
           <button
             className="icon-btn"
-            onClick={() => setShowSettings((v) => !v)}
+            onClick={() => (activeTab === "memory" ? setActiveTab("control") : openMemoryTab())}
           >
-            {showSettings ? "返回" : "设置"}
+            {activeTab === "memory" ? "返回" : "记忆"}
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => setActiveTab((v) => (v === "settings" ? "control" : "settings"))}
+          >
+            {activeTab === "settings" ? "返回" : "设置"}
           </button>
         </div>
       </header>
@@ -317,7 +376,7 @@ export const App: React.FC = () => {
       <div className="hairline" />
 
       {/* TipTour / Freefall Inline Setup Card when permissions or API keys are missing */}
-      {!showSettings && (missingPerms || missingKeys) && (
+      {activeTab === "control" && (missingPerms || missingKeys) && (
         <div className="offer-card">
           <div className="offer-head">
             <span>{missingPerms ? "Step 1 · 授予系统控屏权限" : "Step 2 · 配置轻量模型 / JEV Key"}</span>
@@ -343,7 +402,7 @@ export const App: React.FC = () => {
                 )}
               </>
             ) : (
-              <button className="btn-primary" onClick={() => setShowSettings(true)}>
+              <button className="btn-primary" onClick={() => setActiveTab("settings")}>
                 前往配置 Key
               </button>
             )}
@@ -351,7 +410,40 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {showSettings && cfgDraft ? (
+      {activeTab === "memory" ? (
+        <div className="memory-pane">
+          <div className="memory-meta">
+            <span>本地 AES-256-GCM 加密 VFS（Skydive 记忆层）</span>
+            <span>{memoryFiles.find((f) => f.path === selectedMemPath)?.sizeBytes ?? 0} B</span>
+          </div>
+          <div className="memory-tabs">
+            {(memoryFiles.length > 0
+              ? memoryFiles.map((f) => f.path)
+              : ["memory.md", "preferences.md", "notes.md"]
+            ).map((p) => (
+              <button
+                key={p}
+                className={`memory-tab ${selectedMemPath === p ? "active" : ""}`}
+                onClick={() => selectMemoryFile(p)}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+          <textarea
+            className="memory-editor"
+            value={memoryDraft}
+            onChange={(e) => setMemoryDraft(e.target.value)}
+            placeholder="记录跨会话常用工作流、个人偏好或应用快捷键，Planner 会自动加密注入上下文…"
+          />
+          <div className="settings-footer">
+            <span className="ping-result">{memorySavedMsg}</span>
+            <button className="btn-primary" onClick={handleSaveMemory}>
+              加密保存
+            </button>
+          </div>
+        </div>
+      ) : activeTab === "settings" && cfgDraft ? (
         <div className="settings-pane">
           <div className="field">
             <label>Tier 1 决策引擎（System One · Gemini Decision 2 / JEV 1.14）</label>
@@ -488,6 +580,21 @@ export const App: React.FC = () => {
           </div>
 
           <div className="field">
+            <label>ClickPacing 点击复核倒计时（Drive 模式点击前留出取消窗口）</label>
+            <select
+              value={cfgDraft.clickPacingMs ?? 800}
+              onChange={(e) =>
+                setCfgDraft({ ...cfgDraft, clickPacingMs: Number(e.target.value) })
+              }
+            >
+              <option value={0}>关闭（0ms · 立即点击）</option>
+              <option value={500}>快速（500ms 倒计时）</option>
+              <option value={800}>推荐（800ms · Skydive 默认）</option>
+              <option value={1200}>稳健（1200ms 倒计时）</option>
+            </select>
+          </div>
+
+          <div className="field">
             <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
               <input
                 type="checkbox"
@@ -571,6 +678,15 @@ export const App: React.FC = () => {
               <span>{activeModeObj.desc}</span>
             </div>
           </div>
+
+          {pacingText && (
+            <div className="pacing-banner">
+              <span>⏱ {pacingText}</span>
+              <button className="btn-stop" onClick={handleCancelPacing}>
+                取消点击
+              </button>
+            </div>
+          )}
 
           {confirmReq && (
             <div className="confirm-card">

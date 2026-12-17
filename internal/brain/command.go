@@ -25,7 +25,10 @@ const (
 	CmdArrow       CommandType = "arrow"    // arrow X1 Y1 X2 Y2 "label"
 	CmdAnswer      CommandType = "answer"   // answer "full written card"
 	CmdInspect     CommandType = "inspect"  // inspect X Y W H (zoom crop for follow-up turn)
-	CmdClear       CommandType = "clear"    // clear overlay
+	CmdNoteRead    CommandType = "note_read"   // note_read <memory.md|preferences.md|notes.md|apps/app.md>
+	CmdNoteWrite   CommandType = "note_write"  // note_write <path> "<content>"
+	CmdNoteAppend  CommandType = "note_append" // note_append <path> "<line>"
+	CmdClear       CommandType = "clear"       // clear overlay
 	CmdSay         CommandType = "say"
 	CmdWait        CommandType = "wait"
 	CmdDone        CommandType = "done"
@@ -35,6 +38,7 @@ const (
 type Command struct {
 	Type      CommandType `json:"type"`
 	ElementID string      `json:"elementId,omitempty"`
+	NotePath  string      `json:"notePath,omitempty"`
 	X         float64     `json:"x,omitempty"`
 	Y         float64     `json:"y,omitempty"`
 	W         float64     `json:"w,omitempty"`
@@ -236,6 +240,32 @@ func ParseCommandLine(line string) (Command, bool, error) {
 		}
 		cmd.Type = CmdInspect
 		cmd.X, cmd.Y, cmd.W, cmd.H = x, y, w, h
+		return cmd, true, nil
+
+	case "note_read":
+		if len(tokens) < 2 {
+			return cmd, false, fmt.Errorf("note_read requires virtual path")
+		}
+		cmd.Type = CmdNoteRead
+		cmd.NotePath = tokens[1]
+		return cmd, true, nil
+
+	case "note_write":
+		if len(tokens) < 3 {
+			return cmd, false, fmt.Errorf("note_write requires virtual path and content")
+		}
+		cmd.Type = CmdNoteWrite
+		cmd.NotePath = tokens[1]
+		cmd.Text = strings.Join(tokens[2:], " ")
+		return cmd, true, nil
+
+	case "note_append":
+		if len(tokens) < 3 {
+			return cmd, false, fmt.Errorf("note_append requires virtual path and content")
+		}
+		cmd.Type = CmdNoteAppend
+		cmd.NotePath = tokens[1]
+		cmd.Text = strings.Join(tokens[2:], " ")
 		return cmd, true, nil
 
 	case "clear":

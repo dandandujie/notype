@@ -55,6 +55,7 @@ type Config struct {
 	ExcludedBundleIDs []string          `json:"excludedBundleIds"`
 	AppNotes          map[string]string `json:"appNotes"`
 	PrivateCapture    bool              `json:"privateCapture"` // Black out pixels outside active app bounds before sending frames
+	ClickPacingMs     int               `json:"clickPacingMs"`  // Countdown cancel window (ms) before real Drive clicks (0 = off, default 800)
 	ConfirmRisky      bool              `json:"confirmRisky"`
 	MaxStepsPerRun    int               `json:"maxStepsPerRun"`
 }
@@ -85,6 +86,7 @@ func DefaultConfig() Config {
 		Language:          "zh",
 		ExcludedBundleIDs: platform.DefaultExcludedApps(cur),
 		AppNotes:          map[string]string{},
+		ClickPacingMs:     800,
 		ConfirmRisky:      true,
 		MaxStepsPerRun:    12,
 	}

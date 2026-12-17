@@ -98,6 +98,30 @@ func (s *Server) handle(ctx context.Context, req jsonRPCReq) jsonRPCResp {
 					"description": "Immediately cancel any running NoType desktop action.",
 					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 				},
+				{
+					"name":        "notype_note_read",
+					"description": "Read a virtual Markdown file from NoType's encrypted local VFS (memory.md, preferences.md, notes.md, apps/<app>.md).",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"path": map[string]any{"type": "string", "description": "Virtual path, e.g. memory.md, preferences.md, notes.md"},
+						},
+						"required": []string{"path"},
+					},
+				},
+				{
+					"name":        "notype_note_write",
+					"description": "Write or append content into NoType's encrypted local VFS (memory.md, preferences.md, notes.md, apps/<app>.md).",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"path":    map[string]any{"type": "string", "description": "Virtual path"},
+							"content": map[string]any{"type": "string", "description": "Markdown content"},
+							"append":  map[string]any{"type": "boolean", "description": "Append line instead of overwriting"},
+						},
+						"required": []string{"path", "content"},
+					},
+				},
 			},
 		}
 	case "tools/call":
@@ -158,6 +182,35 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 	case "notype_stop":
 		s.engine.Stop()
 		return "stopped", nil
+
+	case "notype_note_read":
+		vfs := s.engine.VFS()
+		if vfs == nil {
+			return "", fmt.Errorf("memory VFS is not initialized")
+		}
+		path, _ := args["path"].(string)
+		return vfs.Read(path)
+
+	case "notype_note_write":
+		vfs := s.engine.VFS()
+		if vfs == nil {
+			return "", fmt.Errorf("memory VFS is not initialized")
+		}
+		path, _ := args["path"].(string)
+		content, _ := args["content"].(string)
+		appendMode, _ := args["append"].(bool)
+		if appendMode {
+			meta, err := vfs.Append(path, content)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("appended %s (v%d)", meta.Path, meta.Version), nil
+		}
+		meta, err := vfs.Write(path, content)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("wrote %s (v%d)", meta.Path, meta.Version), nil
 
 	default:
 		return "", fmt.Errorf("unknown tool: %s", name)
