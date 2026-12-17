@@ -8,12 +8,13 @@ import (
 
 // MockDriver is a deterministic in-memory Driver for unit and integration tests.
 type MockDriver struct {
-	mu          sync.Mutex
-	Permissions PermissionsStatus
-	App         AppInfo
-	Frame       ScreenFrame
-	Elements    []AXElement
-	Actions     []string
+	mu                sync.Mutex
+	Permissions       PermissionsStatus
+	App               AppInfo
+	Frame             ScreenFrame
+	SecondaryDisplays []DisplayFrame
+	Elements          []AXElement
+	Actions           []string
 }
 
 func NewMockDriver() *MockDriver {
@@ -62,6 +63,16 @@ func (m *MockDriver) CaptureFrame(context.Context, int) (ScreenFrame, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.Frame, nil
+}
+
+func (m *MockDriver) CaptureDisplays(context.Context, int, int) ([]DisplayFrame, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []DisplayFrame{
+		{DisplayID: "1", Name: "Primary", Primary: true, OriginX: 0, OriginY: 0, Frame: m.Frame},
+	}
+	out = append(out, m.SecondaryDisplays...)
+	return out, nil
 }
 
 func (m *MockDriver) InspectAX(context.Context, int, int) ([]AXElement, error) {

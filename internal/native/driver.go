@@ -35,6 +35,21 @@ type ScreenFrame struct {
 	CapturedMs  int64   `json:"capturedMs"`
 }
 
+// DisplayFrame pairs a ScreenFrame with its physical display geometry for MultiDisplayComposition.
+type DisplayFrame struct {
+	DisplayID string      `json:"displayId"`
+	Name      string      `json:"name"`
+	Primary   bool        `json:"primary"`
+	OriginX   int         `json:"originX"`
+	OriginY   int         `json:"originY"`
+	Frame     ScreenFrame `json:"frame"`
+}
+
+// MultiDisplayCapturer is an optional Driver capability for capturing active + secondary displays.
+type MultiDisplayCapturer interface {
+	CaptureDisplays(ctx context.Context, primaryMaxDim, secondaryMaxDim int) ([]DisplayFrame, error)
+}
+
 // AXElement represents an interactive UI control from macOS Accessibility or Apple Vision OCR.
 type AXElement struct {
 	ID       string   `json:"id"`                 // Stable per-snapshot ID, e.g. "el_12" or "ocr_4"

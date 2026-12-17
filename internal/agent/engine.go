@@ -285,12 +285,13 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 		return finish(nil)
 	}
 
-	// Parallel 3-way perception: AX tree + Apple Vision OCR + change-gated screen frame.
+	// Parallel 3-way perception: AX tree + Vision OCR + change-gated (single or multi-display) screen frame.
 	var (
-		axEls  []native.AXElement
-		ocrEls []native.AXElement
-		frame  native.ScreenFrame
-		wg     sync.WaitGroup
+		axEls          []native.AXElement
+		ocrEls         []native.AXElement
+		frame          native.ScreenFrame
+		displaySummary string
+		wg             sync.WaitGroup
 	)
 	wg.Add(3)
 	go func() {
@@ -307,6 +308,19 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 	}()
 	go func() {
 		defer wg.Done()
+		if cfg.MultiDisplay {
+			if md, ok := e.driver.(native.MultiDisplayCapturer); ok {
+				if displays, err := md.CaptureDisplays(ctx, 1280, 420); err == nil && len(displays) > 0 {
+					if comp, cerr := capture.ComposeDisplays(displays, 140); cerr == nil {
+						frame = comp.Frame
+						if comp.MultiDisplay {
+							displaySummary = comp.LayoutSummary
+						}
+						return
+					}
+				}
+			}
+		}
 		if fr, err := e.driver.CaptureFrame(ctx, 1280); err == nil {
 			frame = fr
 		}
@@ -443,6 +457,13 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 
 		axPromptBlock := axDiff.FormatForPrompt(60)
 		mergedNote := strings.TrimSpace(cfg.AppNotes[app.Name])
+		if displaySummary != "" {
+			if mergedNote != "" {
+				mergedNote += " | " + displaySummary
+			} else {
+				mergedNote = displaySummary
+			}
+		}
 		if vfs := e.VFS(); vfs != nil {
 			if vfsCtx := vfs.BuildPromptContext(app.Name, 1400); vfsCtx != "" {
 				if mergedNote != "" {

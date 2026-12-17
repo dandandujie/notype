@@ -607,6 +607,19 @@ export const App: React.FC = () => {
             </label>
           </div>
 
+          <div className="field">
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={cfgDraft.multiDisplay !== false}
+                onChange={(e) =>
+                  setCfgDraft({ ...cfgDraft, multiDisplay: e.target.checked })
+                }
+              />
+              <span>多显示器拼接（主屏全分辨率置顶 + 副屏缩略图条置底）</span>
+            </label>
+          </div>
+
           <div className="settings-footer">
             <button className="btn-secondary" onClick={handleTestJEV}>
               测试 JEV 连通

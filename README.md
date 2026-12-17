@@ -56,6 +56,14 @@
 └─────────────────────────────────────────────────────────────┘
 ```
 
+### Skydive 运行时工程对齐（P0 + P1 + P2）
+
+- **AX 树精简 + 增量 Diff + Electron 主动唤醒**：采集前注入 `AXManualAccessibility` / `AXEnhancedUserInterface` 唤醒 VS Code/Slack/Chromium 控件树；裁剪空容器与离屏节点、IoU 去重 AX+OCR、`<=40%` 变动时仅发增量 Diff。
+- **帧代际栅栏 (`DisplayFrameFence`) + 物理输入抢占 (`Shared Control`)**：模型推理途中若前台窗口/分辨率切换立即拦截过时点击；物理抢占或急停时跨三端自动释放所有修饰键与鼠标按键。
+- **AES-256-GCM 加密本地 VFS 记忆层**：内置 `memory.md`、`preferences.md`、`notes.md`、`apps/<app>.md` 虚拟文件系统，支持 `note_read`/`note_write`/`note_append` 原语、控制面板在线编辑与 MCP 共享。
+- **Drive 模式 `ClickPacing` 点击复核倒计时**：真实鼠标点击前展示 0.8s 动态倒计时取消条（可配置），支持 `Esc` / 一键取消，并在倒计时结束前二次校验窗口栅栏。
+- **多显示器拼接 (`MultiDisplayComposition`)**：主屏全分辨率置顶保留 1:1 精确坐标，副屏自动缩放为底部缩略图条拼接，兼顾跨屏感知与低 Token 开销。
+
 ### 跨平台原生驱动（零 CGO）
 
 - **macOS (`internal/native/driver_darwin.go` + `native/macdriver/main.swift`)**：ScreenCaptureKit 截屏 + Apple Vision 中英混合 OCR + AXUIElement 后台直达控件 + CGEvent 键鼠注入。
@@ -102,7 +110,7 @@
 
 ## 作为 MCP Server 使用
 
-NoType 内置零依赖 JSON-RPC 2.0 Stdio MCP 服务端，提供 `notype_observe`、`notype_run`、`notype_stop` 三个工具，可直接接入 Claude Desktop / Cursor / Windsurf：
+NoType 内置零依赖 JSON-RPC 2.0 Stdio MCP 服务端，提供 `notype_observe`、`notype_run`、`notype_stop`、`notype_note_read`、`notype_note_write` 五个工具，可直接接入 Claude Desktop / Cursor / Windsurf：
 
 ```json
 {

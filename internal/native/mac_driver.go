@@ -197,6 +197,27 @@ func (d *MacDriver) CaptureFrame(ctx context.Context, maxDim int) (ScreenFrame, 
 	return frame, nil
 }
 
+// CaptureDisplays captures the primary display in full resolution and secondary displays as thumbnails.
+func (d *MacDriver) CaptureDisplays(ctx context.Context, primaryMaxDim, secondaryMaxDim int) ([]DisplayFrame, error) {
+	if primaryMaxDim <= 0 {
+		primaryMaxDim = 1280
+	}
+	if secondaryMaxDim <= 0 {
+		secondaryMaxDim = 420
+	}
+	var res struct {
+		Displays []DisplayFrame `json:"displays"`
+	}
+	err := d.call(ctx, "capture_displays", map[string]any{
+		"primaryMaxDim":   primaryMaxDim,
+		"secondaryMaxDim": secondaryMaxDim,
+	}, &res)
+	if err != nil {
+		return nil, err
+	}
+	return res.Displays, nil
+}
+
 func (d *MacDriver) InspectAX(ctx context.Context, pid int, maxElements int) ([]AXElement, error) {
 	if maxElements <= 0 {
 		maxElements = 80

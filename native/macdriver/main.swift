@@ -123,17 +123,14 @@ func captureMainDisplayImage(maxDim: Int) throws -> (CGImage, CGRect) {
     return (img, logicalBounds)
 }
 
-func handleCapture(maxDim: Int) throws -> [String: Any] {
-    let (cgImage, logicalBounds) = try captureMainDisplayImage(maxDim: maxDim)
+func encodeFrameDict(cgImage: CGImage, logicalBounds: CGRect, quality: Double = 0.72) throws -> [String: Any] {
     let targetW = cgImage.width
     let targetH = cgImage.height
     let scaleFactor = Double(targetW) / max(Double(logicalBounds.width), 1.0)
-
     let rep = NSBitmapImageRep(cgImage: cgImage)
-    guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
+    guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: quality]) else {
         throw NSError(domain: "NoType", code: 2, userInfo: [NSLocalizedDescriptionKey: "JPEG encode failed"])
     }
-
     let digest = SHA256.hash(data: jpegData).map { String(format: "%02x", $0) }.joined()
     return [
         "width": Int(logicalBounds.width),
@@ -145,6 +142,63 @@ func handleCapture(maxDim: Int) throws -> [String: Any] {
         "jpegBase64": jpegData.base64EncodedString(),
         "capturedMs": Int64(Date().timeIntervalSince1970 * 1000)
     ]
+}
+
+func handleCapture(maxDim: Int) throws -> [String: Any] {
+    let (cgImage, logicalBounds) = try captureMainDisplayImage(maxDim: maxDim)
+    return try encodeFrameDict(cgImage: cgImage, logicalBounds: logicalBounds)
+}
+
+// MultiDisplayComposition parity: capture primary display full-res + secondary displays as compact thumbnails.
+func handleCaptureDisplays(primaryMaxDim: Int, secondaryMaxDim: Int) throws -> [String: Any] {
+    let mainID = CGMainDisplayID()
+    let sem = DispatchSemaphore(value: 0)
+    var results: [[String: Any]] = []
+    var capturedErr: Error?
+
+    Task {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            for (idx, display) in content.displays.prefix(4).enumerated() {
+                let isPrimary = (display.displayID == mainID)
+                let dim = isPrimary ? primaryMaxDim : secondaryMaxDim
+                let filter = SCContentFilter(display: display, excludingWindows: [])
+                let cfg = SCStreamConfiguration()
+                let origW = Int(display.width)
+                let origH = Int(display.height)
+                let maxSide = max(origW, origH)
+                if dim > 0 && maxSide > dim {
+                    let ratio = Double(dim) / Double(maxSide)
+                    cfg.width = max(1, Int(Double(origW) * ratio))
+                    cfg.height = max(1, Int(Double(origH) * ratio))
+                } else {
+                    cfg.width = origW
+                    cfg.height = origH
+                }
+                cfg.showsCursor = false
+                if let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) {
+                    let bounds = CGDisplayBounds(display.displayID)
+                    let frameDict = try encodeFrameDict(cgImage: img, logicalBounds: bounds, quality: isPrimary ? 0.72 : 0.62)
+                    results.append([
+                        "displayId": String(display.displayID),
+                        "name": isPrimary ? "Primary Display" : "Display \(idx + 1)",
+                        "primary": isPrimary,
+                        "originX": Int(bounds.origin.x),
+                        "originY": Int(bounds.origin.y),
+                        "frame": frameDict
+                    ])
+                }
+            }
+        } catch {
+            capturedErr = error
+        }
+        sem.signal()
+    }
+    _ = sem.wait(timeout: .now() + .seconds(6))
+    if let err = capturedErr {
+        throw err
+    }
+    return ["displays": results]
 }
 
 // MARK: - Apple Vision OCR Screen Scanner (ported from tiptour-macos NativeElementDetector)
@@ -429,6 +483,10 @@ while let line = readLine() {
         case "capture":
             let maxDim = p["maxDim"]?.intVal ?? 1280
             replyOK(id: req.id, result: try handleCapture(maxDim: maxDim))
+        case "capture_displays":
+            let priDim = p["primaryMaxDim"]?.intVal ?? 1280
+            let secDim = p["secondaryMaxDim"]?.intVal ?? 420
+            replyOK(id: req.id, result: try handleCaptureDisplays(primaryMaxDim: priDim, secondaryMaxDim: secDim))
         case "ax_tree":
             let pid = Int32(p["pid"]?.intVal ?? 0)
             let maxEl = p["maxElements"]?.intVal ?? 80

@@ -19,6 +19,7 @@ export interface Config {
   excludedBundleIds: string[];
   appNotes: Record<string, string>;
   privateCapture?: boolean;
+  multiDisplay?: boolean;
   clickPacingMs?: number;
   confirmRisky: boolean;
   maxStepsPerRun: number;
