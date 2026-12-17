@@ -115,3 +115,53 @@ func TestEngineTier0AndTier1JEVTextOnly(t *testing.T) {
 		t.Fatalf("double Esc within 1s must trigger killswitch")
 	}
 }
+
+func TestEngineFrameFenceBlocksStaleWindowAndPreemptReleasesModifiers(t *testing.T) {
+	tmpDir := t.TempDir()
+	sec := config.NewMemorySecretStore()
+	_ = sec.Set(config.KeyOpenRouter, "test-or-key")
+
+	mock := native.NewMockDriver()
+
+	origTransport := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		// Simulate the user switching foreground app to Slack while the model is thinking!
+		mock.App = native.AppInfo{Name: "Slack", BundleID: "com.tinyspeck.slackmacgap", PID: 9999}
+		resp := brain.JEVResponse{
+			Model: "typesafe/jev-1.14",
+			Answers: map[string]brain.JEVAnswer{
+				"is_for_me":      {Type: "noul", Noul: 0.99},
+				"route":          {Type: "choice", Choice: "ax_action", Confidence: 0.95},
+				"action":         {Type: "choice", Choice: "click", Confidence: 0.98},
+				"target_control": {Type: "choice", Choice: "item1", Confidence: 0.96},
+				"is_risky":       {Type: "noul", Noul: 0.02},
+			},
+			Usage: brain.JEVUsage{InputTokens: 200, OutputTokens: 0},
+		}
+		b, _ := json.Marshal(resp)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(b))}, nil
+	})
+	defer func() { http.DefaultTransport = origTransport }()
+
+	cfgMgr, err := config.NewManager(tmpDir, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := NewEngine(cfgMgr, mock, nil, Callbacks{})
+
+	_, err = eng.Execute(context.Background(), "点击导出")
+	if err == nil {
+		t.Fatalf("expected FrameFence to reject stale action after mid-flight window switch")
+	}
+	actions := mock.RecordedActions()
+	if len(actions) != 1 || actions[0] != "release_modifiers" {
+		t.Fatalf("expected only release_modifiers (no stale AXPress), got: %v", actions)
+	}
+
+	// Physical input preemption must also release modifiers cleanly.
+	eng.OnPhysicalInput("user dragged mouse")
+	actions = mock.RecordedActions()
+	if len(actions) < 2 || actions[len(actions)-1] != "release_modifiers" {
+		t.Fatalf("expected OnPhysicalInput to trigger release_modifiers, got: %v", actions)
+	}
+}

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -46,14 +47,17 @@ type Callbacks struct {
 // Engine coordinates Tier 0 (Grammar), Tier 1 (TypeSafe JEV 1.14 with AX+OCR fusion),
 // and Tier 2 (Streaming Line-by-Line Planner).
 type Engine struct {
-	cfgMgr  *config.Manager
-	driver  native.Driver
-	grammar *brain.InstantGrammar
-	ledger  *telemetry.Ledger
-	cb      Callbacks
-	kill    *safety.KillSwitch
-	gate    *capture.ChangeGate
-	ring    *capture.FrameRing
+	cfgMgr   *config.Manager
+	driver   native.Driver
+	grammar  *brain.InstantGrammar
+	ledger   *telemetry.Ledger
+	cb       Callbacks
+	kill     *safety.KillSwitch
+	gate     *capture.ChangeGate
+	ring     *capture.FrameRing
+	axDiffer *capture.AXDiffer
+	fence    *safety.FrameFence
+	preempt  *safety.PreemptionGuard
 
 	mu          sync.Mutex
 	running     bool
@@ -70,15 +74,29 @@ func NewEngine(cfgMgr *config.Manager, driver native.Driver, ledger *telemetry.L
 		cb:          cb,
 		gate:        capture.NewChangeGate(1.5, 2*time.Second),
 		ring:        capture.NewFrameRing(8),
+		axDiffer:    capture.NewAXDiffer(),
+		fence:       safety.NewFrameFence(),
 		pendingConf: map[string]chan bool{},
 	}
 	e.kill = safety.NewKillSwitch(time.Second, func(reason string) {
 		e.Stop()
 	})
+	e.preempt = safety.NewPreemptionGuard(450*time.Millisecond, func(reason string) {
+		e.Stop()
+		e.emitStep(StepEvent{Tier: "safety", Action: "preempt", Detail: "物理输入抢占，已释放修饰键并丢弃队列指令: " + reason, Status: "blocked"})
+	})
 	return e
 }
 
 func (e *Engine) KillSwitch() *safety.KillSwitch { return e.kill }
+
+// OnPhysicalInput handles Skydive-style Shared Control preemption: immediately cancels
+// queued model actions, releases held modifier keys, and enters a brief settle cooldown.
+func (e *Engine) OnPhysicalInput(reason string) {
+	if e.preempt != nil {
+		e.preempt.Trigger(reason)
+	}
+}
 
 func (e *Engine) IsRunning() bool {
 	e.mu.Lock()
@@ -86,7 +104,8 @@ func (e *Engine) IsRunning() bool {
 	return e.running
 }
 
-// Stop cancels any active run immediately (double-Esc / Stop button / mouse takeover).
+// Stop cancels any active run immediately (double-Esc / Stop button / physical takeover)
+// and releases all modifier keys / mouse buttons so nothing stays jammed.
 func (e *Engine) Stop() {
 	e.mu.Lock()
 	cancel := e.cancelRun
@@ -100,6 +119,11 @@ func (e *Engine) Stop() {
 	e.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if e.driver != nil {
+		relCtx, relCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		_ = e.driver.ReleaseModifiers(relCtx)
+		relCancel()
 	}
 	e.emitOverlay(overlay.State{Active: false})
 }
@@ -213,7 +237,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 			StatusText: fmt.Sprintf("⚡ 即时指令: %s", cmd.Raw),
 		})
 		dispStart := time.Now()
-		if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, nil, cmd, 0); err != nil {
+		if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, 0, 0, 0, nil, cmd, 0); err != nil {
 			return finish(err)
 		}
 		rec.Clocks.DispatchMs = time.Since(dispStart).Milliseconds()
@@ -264,10 +288,15 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 		}
 	}
 
-	// Fuse AX + Vision OCR candidates (AX first for background cursor-free control).
-	elements := make([]native.AXElement, 0, len(axEls)+len(ocrEls))
-	elements = append(elements, axEls...)
-	elements = append(elements, ocrEls...)
+	// Stamp DisplayFrameFence so mid-flight window/monitor switches reject stale coordinates.
+	frameGen := e.fence.Stamp(app, frame.Width, frame.Height)
+
+	// Fuse AX + Vision OCR candidates, compact redundant/offscreen/duplicate nodes, and compute incremental diff.
+	rawElements := make([]native.AXElement, 0, len(axEls)+len(ocrEls))
+	rawElements = append(rawElements, axEls...)
+	rawElements = append(rawElements, ocrEls...)
+	elements := capture.CompactAXElements(rawElements, frame.Width, frame.Height)
+	axDiff := e.axDiffer.Diff(app, elements)
 
 	elByID := make(map[string]native.AXElement, len(elements))
 	for _, el := range elements {
@@ -311,7 +340,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 					rec.Tier = "tier1-jev"
 					cmd := buildCandidateCommand(cfg.Mode, dec.Route, dec.Action, el)
 					dispStart := time.Now()
-					if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, elByID, cmd, dec.IsRisky); err != nil {
+					if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, frameGen, frame.Width, frame.Height, elByID, cmd, dec.IsRisky); err != nil {
 						return finish(err)
 					}
 					rec.Clocks.DispatchMs = time.Since(dispStart).Milliseconds()
@@ -339,7 +368,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 				cx, cy := bounds.Center()
 				cmd := buildBoxCommand(cfg.Mode, dec.Route, dec.Action, bounds, cx, cy, prompt)
 				dispStart := time.Now()
-				if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, elByID, cmd, dec.IsRisky); err != nil {
+				if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, frameGen, frame.Width, frame.Height, elByID, cmd, dec.IsRisky); err != nil {
 					return finish(err)
 				}
 				rec.Clocks.DispatchMs = time.Since(dispStart).Milliseconds()
@@ -374,12 +403,13 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 		planErrCh := make(chan error, 1)
 		var planUsage brain.PlannerUsage
 
-		go func(f native.ScreenFrame, pr string) {
+		axPromptBlock := axDiff.FormatForPrompt(60)
+		go func(f native.ScreenFrame, pr, controls string) {
 			defer close(cmdCh)
-			u, err := planner.StreamPlan(ctx, pr, app, elements, f, cfg.Mode, cfg.AppNotes[app.Name], cmdCh)
+			u, err := planner.StreamPlanWithControls(ctx, pr, app, controls, f, cfg.Mode, cfg.AppNotes[app.Name], cmdCh)
 			planUsage = u
 			planErrCh <- err
-		}(curFrame, curPrompt)
+		}(curFrame, curPrompt, axPromptBlock)
 
 		var inspectCmd *brain.Command
 		for cmd := range cmdCh {
@@ -412,7 +442,7 @@ func (e *Engine) Execute(parentCtx context.Context, prompt string) (telemetry.Ru
 			}
 
 			dispStart := time.Now()
-			if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, elByID, cmd, jevRisk); err != nil {
+			if err := e.executeCommand(ctx, runID, rec.Tier, cfg, app, frameGen, frame.Width, frame.Height, elByID, cmd, jevRisk); err != nil {
 				return finish(err)
 			}
 			rec.Clocks.DispatchMs += time.Since(dispStart).Milliseconds()
@@ -521,10 +551,23 @@ func (e *Engine) executeCommand(
 	runID, tier string,
 	cfg config.Config,
 	app native.AppInfo,
+	frameGen uint64,
+	screenW, screenH int,
 	elByID map[string]native.AXElement,
 	cmd brain.Command,
 	jevRisk float64,
 ) error {
+	// Skydive DisplayFrameFence parity: abort stale coordinate/element actions if foreground window switched mid-flight.
+	if frameGen > 0 && !isReadOnlyCmd(cmd.Type) && cmd.Type != brain.CmdOpenApp {
+		if liveApp, err := e.driver.FrontmostApp(ctx); err == nil {
+			if ferr := e.fence.Validate(frameGen, liveApp, screenW, screenH); errors.Is(ferr, safety.ErrStaleDisplayInput) {
+				_ = e.driver.ReleaseModifiers(context.Background())
+				e.emitStep(StepEvent{RunID: runID, Tier: "safety", Action: "fence", Detail: "窗口/屏幕已切换，已拦截过期坐标动作: " + cmd.Raw, Status: "blocked"})
+				return ferr
+			}
+		}
+	}
+
 	var targetEl *native.AXElement
 	if cmd.ElementID != "" && elByID != nil {
 		if el, ok := elByID[cmd.ElementID]; ok {

@@ -70,5 +70,6 @@ type Driver interface {
 	PressKey(ctx context.Context, combo string) error
 	Scroll(ctx context.Context, dx, dy int, x, y float64) error
 	OpenApp(ctx context.Context, name string) error
+	ReleaseModifiers(ctx context.Context) error
 	Close() error
 }

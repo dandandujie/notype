@@ -277,6 +277,10 @@ func (d *MacDriver) OpenApp(ctx context.Context, name string) error {
 	return d.call(ctx, "open_app", map[string]any{"name": name}, nil)
 }
 
+func (d *MacDriver) ReleaseModifiers(ctx context.Context) error {
+	return d.call(ctx, "release_modifiers", nil, nil)
+}
+
 func (d *MacDriver) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

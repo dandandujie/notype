@@ -227,6 +227,9 @@ func handleAXTree(pid: Int32, maxElements: Int) -> [String: Any] {
         return ["elements": []]
     }
     let appEl = AXUIElementCreateApplication(targetPID)
+    // Skydive AXEnablementAssertion parity: wake Electron/Chromium/VS Code accessibility trees.
+    _ = AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    _ = AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     var results: [[String: Any]] = []
     var queue: [(AXUIElement, Int)] = [(appEl, 0)]
     var idx = 0
@@ -388,6 +391,27 @@ func handleOpenApp(_ name: String) throws {
     }
 }
 
+// Shared Control parity: release all modifier keys and mouse buttons on preemption/abort.
+func handleReleaseModifiers() {
+    let modKeyCodes: [CGKeyCode] = [55, 54, 56, 60, 58, 61, 59, 62] // L/R Cmd, Shift, Option, Control
+    for code in modKeyCodes {
+        if let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) {
+            up.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
+            up.flags = []
+            up.post(tap: .cghidEventTap)
+        }
+    }
+    let curPos = CGEvent(source: nil)?.location ?? .zero
+    if let leftUp = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: curPos, mouseButton: .left) {
+        leftUp.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
+        leftUp.post(tap: .cghidEventTap)
+    }
+    if let rightUp = CGEvent(mouseEventSource: nil, mouseType: .rightMouseUp, mouseCursorPosition: curPos, mouseButton: .right) {
+        rightUp.setIntegerValueField(.eventSourceUserData, value: ourEventTag)
+        rightUp.post(tap: .cghidEventTap)
+    }
+}
+
 // MARK: - Main JSONL Event Loop
 
 while let line = readLine() {
@@ -437,6 +461,9 @@ while let line = readLine() {
             replyOK(id: req.id, result: ["ok": true])
         case "open_app":
             try handleOpenApp(p["name"]?.stringVal ?? "")
+            replyOK(id: req.id, result: ["ok": true])
+        case "release_modifiers":
+            handleReleaseModifiers()
             replyOK(id: req.id, result: ["ok": true])
         default:
             replyErr(id: req.id, message: "Unknown method: \(req.method)")

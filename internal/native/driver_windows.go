@@ -496,6 +496,22 @@ func (d *WindowsDriver) OpenApp(ctx context.Context, name string) error {
 	return exec.CommandContext(ctx, "cmd", "/c", "start", "", name).Start()
 }
 
+func (d *WindowsDriver) ReleaseModifiers(ctx context.Context) error {
+	modVKs := []uint16{0x10, 0x11, 0x12, 0x5B, 0x5C} // Shift, Ctrl, Alt, LWin, RWin
+	keyInputs := make([]winKeyInput, 0, len(modVKs))
+	for _, vk := range modVKs {
+		keyInputs = append(keyInputs, winKeyInput{Type: inputKeyboard, Ki: keybdInput{WVk: vk, DwFlags: keyEventKeyUp}})
+	}
+	procSendInput.Call(uintptr(len(keyInputs)), uintptr(unsafe.Pointer(&keyInputs[0])), unsafe.Sizeof(keyInputs[0]))
+
+	mouseInputs := [2]winInput{
+		{Type: inputMouse, Mi: mouseInput{DwFlags: mouseEventLeftUp}},
+		{Type: inputMouse, Mi: mouseInput{DwFlags: mouseEventRightUp}},
+	}
+	procSendInput.Call(2, uintptr(unsafe.Pointer(&mouseInputs[0])), unsafe.Sizeof(mouseInputs[0]))
+	return nil
+}
+
 func (d *WindowsDriver) Close() error {
 	return nil
 }

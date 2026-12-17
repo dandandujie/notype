@@ -229,6 +229,15 @@ func (d *LinuxDriver) OpenApp(ctx context.Context, name string) error {
 	return exec.CommandContext(ctx, "xdg-open", name).Start()
 }
 
+func (d *LinuxDriver) ReleaseModifiers(ctx context.Context) error {
+	if !d.wayland {
+		if _, err := exec.LookPath("xdotool"); err == nil {
+			_ = exec.CommandContext(ctx, "xdotool", "keyup", "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Super_L", "Super_R").Run()
+		}
+	}
+	return nil
+}
+
 func (d *LinuxDriver) Close() error {
 	return nil
 }

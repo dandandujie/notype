@@ -118,6 +118,13 @@ func (m *MockDriver) OpenApp(_ context.Context, name string) error {
 	return nil
 }
 
+func (m *MockDriver) ReleaseModifiers(_ context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Actions = append(m.Actions, "release_modifiers")
+	return nil
+}
+
 func (m *MockDriver) Close() error { return nil }
 
 func (m *MockDriver) RecordedActions() []string {

@@ -124,6 +124,12 @@ func (s *Service) RecordEscape() bool {
 	return s.killSwitch.OnEscape(time.Now())
 }
 
+// OnPhysicalInput notifies the engine of physical user mouse/keyboard takeover,
+// immediately cancelling queued model actions and releasing held modifier keys.
+func (s *Service) OnPhysicalInput(reason string) {
+	s.engine.OnPhysicalInput(reason)
+}
+
 // TranscribeAndRun decodes base64 WAV audio, transcribes via local loopback Whisper,
 // and optionally dispatches the transcript directly to the 4-tier Skydive engine.
 func (s *Service) TranscribeAndRun(wavBase64 string, autoRun bool) (VoiceResult, error) {

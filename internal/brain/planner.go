@@ -149,10 +149,6 @@ func (p *PlannerClient) StreamPlan(
 	appNote string,
 	cmdCh chan<- Command,
 ) (PlannerUsage, error) {
-	if !p.Enabled() {
-		return PlannerUsage{}, fmt.Errorf("planner model is not configured (set Planner API key or OpenRouter key)")
-	}
-
 	var axSummary strings.Builder
 	limit := len(elements)
 	if limit > 60 {
@@ -167,11 +163,28 @@ func (p *PlannerClient) StreamPlan(
 		fmt.Fprintf(&axSummary, "%s [%s] %s | title=%q | label=%q | rect=(%.0f,%.0f,%.0f,%.0f)\n",
 			el.ID, src, el.Role, el.Title, el.Label, el.Bounds.X, el.Bounds.Y, el.Bounds.W, el.Bounds.H)
 	}
+	return p.StreamPlanWithControls(ctx, prompt, app, axSummary.String(), frame, mode, appNote, cmdCh)
+}
+
+// StreamPlanWithControls streams parsed Commands using a pre-compacted or incremental-diff AX control block.
+func (p *PlannerClient) StreamPlanWithControls(
+	ctx context.Context,
+	prompt string,
+	app native.AppInfo,
+	axSummary string,
+	frame native.ScreenFrame,
+	mode config.ExecutionMode,
+	appNote string,
+	cmdCh chan<- Command,
+) (PlannerUsage, error) {
+	if !p.Enabled() {
+		return PlannerUsage{}, fmt.Errorf("planner model is not configured (set Planner API key or OpenRouter key)")
+	}
 
 	cleanNote := SanitizeNote(appNote)
 	userText := fmt.Sprintf(
 		"OS: %s\nMode: %s\nActive App: %s (%s)\nScreen: %dx%d\nApp Note: %s\nDetected Controls (AX + OCR):\n%s\nUser Request: %s",
-		platform.DisplayName(p.OS), mode, SanitizeNote(app.Name), app.BundleID, frame.Width, frame.Height, cleanNote, axSummary.String(), prompt,
+		platform.DisplayName(p.OS), mode, SanitizeNote(app.Name), app.BundleID, frame.Width, frame.Height, cleanNote, axSummary, prompt,
 	)
 
 	userContent := []map[string]any{
